@@ -64,13 +64,9 @@ ReRoutePilot connects five layers into one auditable recovery pipeline:
 | ![Customer Playground](docs/assets/screenshots/final-acceptance/03-playground-desktop.png) | ![Customer Chat Mobile](docs/assets/screenshots/final-acceptance/04-customer-chat-mobile.png) |
 
 ### Operations Console (`/ops/*`)
-| Operations Overview (`/ops`) | AI Intelligence (`/ops/intelligence`) |
+| Operations Overview (`/ops`) | Testing Lab (`/ops/testing`) |
 | :---: | :---: |
-| ![Operations Overview](docs/assets/screenshots/final-acceptance/05-ops-overview-desktop.png) |
-
-| Analytics (`/ops/analytics`) | Testing Lab (`/ops/testing`) |
-| :---: | :---: |
-| ![Analytics](docs/assets/screenshots/final-acceptance/12-ops-analytics-desktop.png) | ![Testing Lab](docs/assets/screenshots/final-acceptance/13-ops-testing-desktop.png) |
+| ![Operations Overview](docs/assets/screenshots/final-acceptance/05-ops-overview-desktop.png) | ![Testing Lab](docs/assets/screenshots/final-acceptance/13-ops-testing-desktop.png) |
 
 ---
 
