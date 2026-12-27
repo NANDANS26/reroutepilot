@@ -445,4 +445,31 @@ describe("Production-Safe Public Sandbox (/api/chat/sandbox/*)", () => {
     expect(rateLimited.status).toBe(429);
     expect(rateLimited.body.error.code).toBe("RATE_LIMITED");
   });
+
+  it("returns 200 NOT_READY on /api/chat/sandbox/ml/* when ML_SERVICE_URL is unconfigured while keeping /demo/ml/* at 403", async () => {
+    const sandboxSecret = "test-sandbox-secret-at-least-32-characters";
+    const sandboxService = new DemoChatSessionService(sandboxSecret, { mode: "sandbox" });
+    const app = createApp({
+      customerChat: {
+        sandboxService,
+        chatTokenSecret: sandboxSecret,
+        demoModeEnabled: false,
+        publicSandboxEnabled: true,
+      },
+    });
+
+    const legacyBandit = await request(app).get("/api/chat/demo/ml/bandit/state");
+    expect(legacyBandit.status).toBe(403);
+
+    const legacyPred = await request(app).post("/api/chat/demo/ml/predict-recovery").send({});
+    expect(legacyPred.status).toBe(403);
+
+    const sbxBandit = await request(app).get("/api/chat/sandbox/ml/bandit/state");
+    expect(sbxBandit.status).toBe(200);
+    expect(sbxBandit.body.data).toEqual({ available: false, status: "NOT_READY", bandit: null });
+
+    const sbxPred = await request(app).post("/api/chat/sandbox/ml/predict-recovery").send({});
+    expect(sbxPred.status).toBe(200);
+    expect(sbxPred.body.data).toEqual({ available: false, status: "NOT_READY", prediction: null });
+  });
 });

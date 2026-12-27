@@ -279,133 +279,182 @@ export function createCustomerChatRouter(deps: CustomerChatRoutesDeps): Router {
   registerInteractiveRoutes("demo");
   registerInteractiveRoutes("sandbox");
 
-  router.post(
-    "/demo/ml/predict-recovery",
-    async (req: RequestWithId, res: Response, next: NextFunction) => {
-      try {
-        if (!deps.demoModeEnabled) {
-          throw new AppError("Demo ML inference is disabled.", 403, "DEMO_MODE_DISABLED");
-        }
-        if (!deps.mlClient || !deps.mlClient.isConfigured()) {
-          throw new AppError(
-            "Python ML service URL is not configured.",
-            503,
-            "ML_SERVICE_UNAVAILABLE"
+  function registerMlRoutes(prefix: "demo" | "sandbox"): void {
+    router.post(
+      `/${prefix}/ml/predict-recovery`,
+      async (req: RequestWithId, res: Response, next: NextFunction) => {
+        try {
+          const ctx = resolveSandboxOrDemoContext(prefix);
+          if (!ctx.enabled) {
+            throw ctx.disabledError;
+          }
+          enforceRateLimit(req, `${prefix}_ml`, ctx.limit);
+          if (!deps.mlClient || !deps.mlClient.isConfigured()) {
+            if (prefix === "sandbox") {
+              sendSuccess(
+                res,
+                { available: false, status: "NOT_READY", prediction: null },
+                200,
+                req.requestId
+              );
+              return;
+            }
+            throw new AppError(
+              "Python ML service URL is not configured.",
+              503,
+              "ML_SERVICE_UNAVAILABLE"
+            );
+          }
+          const body = (req.body ?? {}) as Record<string, unknown>;
+          const result = await deps.mlClient.predictSimulatedRecovery(
+            {
+              brand: typeof body.brand === "string" ? body.brand : "DEMO_APPAREL",
+              ndrReason: typeof body.ndrReason === "string" ? body.ndrReason : "CUSTOMER_NOT_REACHABLE",
+              paymentMode: body.paymentMode === "PREPAID" ? "PREPAID" : "COD",
+              codAmount: typeof body.codAmount === "number" ? body.codAmount : 999,
+              attemptNo: typeof body.attemptNo === "number" ? body.attemptNo : 1,
+              city: typeof body.city === "string" ? body.city : "Bengaluru",
+              pincode: typeof body.pincode === "string" ? body.pincode : "560001",
+              recoveryAction:
+                typeof body.recoveryAction === "string" ? body.recoveryAction : "SCHEDULE_REATTEMPT",
+            },
+            req.requestId
           );
+          if (!result) {
+            if (prefix === "sandbox") {
+              sendSuccess(
+                res,
+                { available: false, status: "NOT_READY", prediction: null },
+                200,
+                req.requestId
+              );
+              return;
+            }
+            throw new AppError(
+              "ML inference service is unreachable or simulation artifact is not loaded.",
+              503,
+              "ML_SERVICE_UNAVAILABLE"
+            );
+          }
+          sendSuccess(res, { available: true, status: "READY", prediction: result }, 200, req.requestId);
+        } catch (err) {
+          next(err);
         }
-        const body = (req.body ?? {}) as Record<string, unknown>;
-        const result = await deps.mlClient.predictSimulatedRecovery(
-          {
-            brand: typeof body.brand === "string" ? body.brand : "DEMO_APPAREL",
-            ndrReason: typeof body.ndrReason === "string" ? body.ndrReason : "CUSTOMER_NOT_REACHABLE",
-            paymentMode: body.paymentMode === "PREPAID" ? "PREPAID" : "COD",
-            codAmount: typeof body.codAmount === "number" ? body.codAmount : 999,
-            attemptNo: typeof body.attemptNo === "number" ? body.attemptNo : 1,
-            city: typeof body.city === "string" ? body.city : "Bengaluru",
-            pincode: typeof body.pincode === "string" ? body.pincode : "560001",
-            recoveryAction:
-              typeof body.recoveryAction === "string" ? body.recoveryAction : "SCHEDULE_REATTEMPT",
-          },
-          req.requestId
-        );
-        if (!result) {
-          throw new AppError(
-            "ML inference service is unreachable or simulation artifact is not loaded.",
-            503,
-            "ML_SERVICE_UNAVAILABLE"
+      }
+    );
+
+    router.get(
+      `/${prefix}/ml/bandit/state`,
+      async (req: RequestWithId, res: Response, next: NextFunction) => {
+        try {
+          const ctx = resolveSandboxOrDemoContext(prefix);
+          if (!ctx.enabled) {
+            throw ctx.disabledError;
+          }
+          enforceRateLimit(req, `${prefix}_ml`, ctx.limit);
+          if (!deps.mlClient || !deps.mlClient.isConfigured()) {
+            if (prefix === "sandbox") {
+              sendSuccess(
+                res,
+                { available: false, status: "NOT_READY", bandit: null },
+                200,
+                req.requestId
+              );
+              return;
+            }
+            throw new AppError("Python ML service URL is not configured.", 503, "ML_SERVICE_UNAVAILABLE");
+          }
+          const state = await deps.mlClient.getBanditSimulationState(req.requestId);
+          if (!state) {
+            if (prefix === "sandbox") {
+              sendSuccess(
+                res,
+                { available: false, status: "NOT_READY", bandit: null },
+                200,
+                req.requestId
+              );
+              return;
+            }
+            throw new AppError("ML bandit service is unreachable.", 503, "ML_SERVICE_UNAVAILABLE");
+          }
+          sendSuccess(res, { available: true, status: "READY", bandit: state }, 200, req.requestId);
+        } catch (err) {
+          next(err);
+        }
+      }
+    );
+
+    router.post(
+      `/${prefix}/ml/bandit/step`,
+      async (req: RequestWithId, res: Response, next: NextFunction) => {
+        try {
+          const ctx = resolveSandboxOrDemoContext(prefix);
+          if (!ctx.enabled) {
+            throw ctx.disabledError;
+          }
+          enforceRateLimit(req, `${prefix}_ml`, ctx.limit);
+          if (!deps.mlClient || !deps.mlClient.isConfigured()) {
+            throw new AppError("Python ML service URL is not configured.", 503, "ML_SERVICE_UNAVAILABLE");
+          }
+          const body = (req.body ?? {}) as Record<string, unknown>;
+          const result = await deps.mlClient.stepBanditSimulation(
+            {
+              scenario: typeof body.scenario === "string" ? body.scenario : "CUSTOMER_NOT_REACHABLE",
+              paymentMode: body.paymentMode === "PREPAID" ? "PREPAID" : "COD",
+              attemptNo: typeof body.attemptNo === "number" ? body.attemptNo : 1,
+              customerEngaged: typeof body.customerEngaged === "boolean" ? body.customerEngaged : true,
+              requestedSunday: typeof body.requestedSunday === "boolean" ? body.requestedSunday : false,
+              optedOut: typeof body.optedOut === "boolean" ? body.optedOut : false,
+              humanSupportRequested:
+                typeof body.humanSupportRequested === "boolean" ? body.humanSupportRequested : false,
+              city: typeof body.city === "string" ? body.city : "Bengaluru",
+              seed: typeof body.seed === "number" ? body.seed : undefined,
+            },
+            req.requestId
           );
+          if (!result) {
+            throw new AppError("ML bandit service is unreachable.", 503, "ML_SERVICE_UNAVAILABLE");
+          }
+          sendSuccess(res, { step: result }, 200, req.requestId);
+        } catch (err) {
+          next(err);
         }
-        sendSuccess(res, { prediction: result }, 200, req.requestId);
-      } catch (err) {
-        next(err);
       }
-    }
-  );
+    );
 
-  router.get(
-    "/demo/ml/bandit/state",
-    async (req: RequestWithId, res: Response, next: NextFunction) => {
-      try {
-        if (!deps.demoModeEnabled) {
-          throw new AppError("Demo bandit endpoint is disabled.", 403, "DEMO_MODE_DISABLED");
+    router.post(
+      `/${prefix}/ml/bandit/batch`,
+      async (req: RequestWithId, res: Response, next: NextFunction) => {
+        try {
+          const ctx = resolveSandboxOrDemoContext(prefix);
+          if (!ctx.enabled) {
+            throw ctx.disabledError;
+          }
+          enforceRateLimit(req, `${prefix}_ml`, ctx.limit);
+          if (!deps.mlClient || !deps.mlClient.isConfigured()) {
+            throw new AppError("Python ML service URL is not configured.", 503, "ML_SERVICE_UNAVAILABLE");
+          }
+          const body = (req.body ?? {}) as Record<string, unknown>;
+          const result = await deps.mlClient.batchBanditSimulation(
+            {
+              nSteps: typeof body.nSteps === "number" ? body.nSteps : 25,
+              seed: typeof body.seed === "number" ? body.seed : 42,
+            },
+            req.requestId
+          );
+          if (!result) {
+            throw new AppError("ML bandit service is unreachable.", 503, "ML_SERVICE_UNAVAILABLE");
+          }
+          sendSuccess(res, { batch: result }, 200, req.requestId);
+        } catch (err) {
+          next(err);
         }
-        if (!deps.mlClient || !deps.mlClient.isConfigured()) {
-          throw new AppError("Python ML service URL is not configured.", 503, "ML_SERVICE_UNAVAILABLE");
-        }
-        const state = await deps.mlClient.getBanditSimulationState(req.requestId);
-        if (!state) {
-          throw new AppError("ML bandit service is unreachable.", 503, "ML_SERVICE_UNAVAILABLE");
-        }
-        sendSuccess(res, { bandit: state }, 200, req.requestId);
-      } catch (err) {
-        next(err);
       }
-    }
-  );
+    );
+  }
 
-  router.post(
-    "/demo/ml/bandit/step",
-    async (req: RequestWithId, res: Response, next: NextFunction) => {
-      try {
-        if (!deps.demoModeEnabled) {
-          throw new AppError("Demo bandit endpoint is disabled.", 403, "DEMO_MODE_DISABLED");
-        }
-        if (!deps.mlClient || !deps.mlClient.isConfigured()) {
-          throw new AppError("Python ML service URL is not configured.", 503, "ML_SERVICE_UNAVAILABLE");
-        }
-        const body = (req.body ?? {}) as Record<string, unknown>;
-        const result = await deps.mlClient.stepBanditSimulation(
-          {
-            scenario: typeof body.scenario === "string" ? body.scenario : "CUSTOMER_NOT_REACHABLE",
-            paymentMode: body.paymentMode === "PREPAID" ? "PREPAID" : "COD",
-            attemptNo: typeof body.attemptNo === "number" ? body.attemptNo : 1,
-            customerEngaged: typeof body.customerEngaged === "boolean" ? body.customerEngaged : true,
-            requestedSunday: typeof body.requestedSunday === "boolean" ? body.requestedSunday : false,
-            optedOut: typeof body.optedOut === "boolean" ? body.optedOut : false,
-            humanSupportRequested:
-              typeof body.humanSupportRequested === "boolean" ? body.humanSupportRequested : false,
-            city: typeof body.city === "string" ? body.city : "Bengaluru",
-            seed: typeof body.seed === "number" ? body.seed : undefined,
-          },
-          req.requestId
-        );
-        if (!result) {
-          throw new AppError("ML bandit service is unreachable.", 503, "ML_SERVICE_UNAVAILABLE");
-        }
-        sendSuccess(res, { step: result }, 200, req.requestId);
-      } catch (err) {
-        next(err);
-      }
-    }
-  );
-
-  router.post(
-    "/demo/ml/bandit/batch",
-    async (req: RequestWithId, res: Response, next: NextFunction) => {
-      try {
-        if (!deps.demoModeEnabled) {
-          throw new AppError("Demo bandit endpoint is disabled.", 403, "DEMO_MODE_DISABLED");
-        }
-        if (!deps.mlClient || !deps.mlClient.isConfigured()) {
-          throw new AppError("Python ML service URL is not configured.", 503, "ML_SERVICE_UNAVAILABLE");
-        }
-        const body = (req.body ?? {}) as Record<string, unknown>;
-        const result = await deps.mlClient.batchBanditSimulation(
-          {
-            nSteps: typeof body.nSteps === "number" ? body.nSteps : 25,
-            seed: typeof body.seed === "number" ? body.seed : 42,
-          },
-          req.requestId
-        );
-        if (!result) {
-          throw new AppError("ML bandit service is unreachable.", 503, "ML_SERVICE_UNAVAILABLE");
-        }
-        sendSuccess(res, { batch: result }, 200, req.requestId);
-      } catch (err) {
-        next(err);
-      }
-    }
-  );
+  registerMlRoutes("demo");
+  registerMlRoutes("sandbox");
 
   router.get(
     "/conversations/:conversationId",

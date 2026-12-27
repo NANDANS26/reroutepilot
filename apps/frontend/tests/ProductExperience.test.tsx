@@ -186,7 +186,7 @@ describe("ReRoutePilot Public, Guided Demo & Playground", () => {
           jsonResponse({ success: true, data: { journey: msgSent ? updatedJourney : initialJourney } })
         );
       }
-      if (url.includes("/api/chat/demo/ml/predict-recovery")) {
+      if (url.includes("/api/chat/sandbox/ml/predict-recovery")) {
         return Promise.resolve(
           jsonResponse({
             success: true,
@@ -289,7 +289,7 @@ describe("ReRoutePilot Public, Guided Demo & Playground", () => {
           jsonResponse({ success: true, data: { journey: failedMode ? failedJourney : journey } })
         );
       }
-      if (url.includes("/api/chat/demo/ml/predict-recovery")) {
+      if (url.includes("/api/chat/sandbox/ml/predict-recovery")) {
         return Promise.resolve(
           jsonResponse({
             success: true,
@@ -308,7 +308,7 @@ describe("ReRoutePilot Public, Guided Demo & Playground", () => {
           })
         );
       }
-      if (url.includes("/api/chat/demo/ml/bandit/state")) {
+      if (url.includes("/api/chat/sandbox/ml/bandit/state")) {
         return Promise.resolve(
           jsonResponse({
             success: true,

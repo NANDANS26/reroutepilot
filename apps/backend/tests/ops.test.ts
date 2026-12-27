@@ -706,30 +706,56 @@ class InMemoryOpsStore implements OpsRepository, HumanTakeoverRepository {
 }
 
 describe("Phase 10: Operations Console Backend API & Authorization", () => {
-  it("fails closed in production even if OPS_ACCESS_CODE and OPS_AUTH_SECRET are set, and rejects dev tokens in production", async () => {
+  it("authenticates configured production OPS_ACCESS_CODE, fails closed when missing, rejects invalid codes (401), and blocks dev tokens in production", async () => {
     const store = new InMemoryOpsStore();
     const opsService = new OpsService(store, new HumanTakeoverService(store));
 
+    // 1. Missing OPS_ACCESS_CODE in production -> 503 OPS_AUTH_UNCONFIGURED
+    const unconfiguredProdApp = createApp({
+      ops: {
+        opsService,
+        opsAuthSecret: TEST_OPS_SECRET,
+        nodeEnv: "production",
+      },
+    });
+    const unconfiguredRes = await request(unconfiguredProdApp)
+      .post("/api/ops/auth/login")
+      .send({ operatorId: "ops-1", accessCode: "12341234" });
+    expect(unconfiguredRes.status).toBe(503);
+    expect(unconfiguredRes.body.error.code).toBe("OPS_AUTH_UNCONFIGURED");
+
+    // 2. Configured production OPS_ACCESS_CODE -> 401 on wrong code, 200 on valid code
     const prodApp = createApp({
       ops: {
         opsService,
         opsAuthSecret: TEST_OPS_SECRET,
-        opsAccessCode: "prod-should-still-fail-closed",
+        opsAccessCode: "prod-private-operator-code-99",
         nodeEnv: "production",
       },
     });
 
+    const badLoginRes = await request(prodApp)
+      .post("/api/ops/auth/login")
+      .send({ operatorId: "ops-1", accessCode: "wrong-code" });
+    expect(badLoginRes.status).toBe(401);
+    expect(badLoginRes.body.error.code).toBe("INVALID_CREDENTIALS");
+
     const prodLoginRes = await request(prodApp)
       .post("/api/ops/auth/login")
-      .send({ operatorId: "ops-1", accessCode: "prod-should-still-fail-closed" });
-    expect(prodLoginRes.status).toBe(503);
-    expect(prodLoginRes.body.error.code).toBe("OPS_PRODUCTION_AUTH_REQUIRED");
-    expect(JSON.stringify(prodLoginRes.body)).not.toContain("prod-should-still-fail-closed");
+      .send({ operatorId: "ops-1", accessCode: "prod-private-operator-code-99" });
+    expect(prodLoginRes.status).toBe(200);
+    expect(prodLoginRes.body.data.token).toBeTruthy();
+    expect(JSON.stringify(prodLoginRes.body)).not.toContain("prod-private-operator-code-99");
+
+    const overviewRes = await request(prodApp)
+      .get("/api/ops/overview")
+      .set("Authorization", `Bearer ${prodLoginRes.body.data.token}`);
+    expect(overviewRes.status).toBe(200);
 
     const unauthRes = await request(prodApp).get("/api/ops/overview");
     expect(unauthRes.status).toBe(401);
 
-    // Dev session token cannot be replayed against production
+    // 3. Dev session token cannot be replayed against production
     const devToken = issueOpsSessionToken(
       {
         operatorId: "op_dev",

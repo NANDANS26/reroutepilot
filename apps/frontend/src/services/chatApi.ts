@@ -134,15 +134,26 @@ export function predictDemoRecovery(params: {
   city?: string;
   pincode?: string;
   recoveryAction?: string;
-}): Promise<{ prediction: SimRecoveryPrediction }> {
-  return apiRequest<{ prediction: SimRecoveryPrediction }>("/api/chat/demo/ml/predict-recovery", {
-    method: "POST",
-    body: JSON.stringify(params),
-  });
+}): Promise<{ prediction: SimRecoveryPrediction | null; available?: boolean; status?: string }> {
+  return apiRequest<{ prediction: SimRecoveryPrediction | null; available?: boolean; status?: string }>(
+    "/api/chat/sandbox/ml/predict-recovery",
+    {
+      method: "POST",
+      body: JSON.stringify(params),
+    }
+  );
 }
 
-export function fetchDemoBanditState(): Promise<{ bandit: BanditSimulationState }> {
-  return apiRequest<{ bandit: BanditSimulationState }>("/api/chat/demo/ml/bandit/state");
+export function fetchDemoBanditState(): Promise<{
+  bandit: BanditSimulationState | null;
+  available?: boolean;
+  status?: string;
+}> {
+  return apiRequest<{
+    bandit: BanditSimulationState | null;
+    available?: boolean;
+    status?: string;
+  }>("/api/chat/sandbox/ml/bandit/state");
 }
 
 export function stepDemoBandit(params: {
@@ -156,7 +167,7 @@ export function stepDemoBandit(params: {
   city?: string;
   seed?: number;
 }): Promise<{ step: BanditSimulationStepResult }> {
-  return apiRequest<{ step: BanditSimulationStepResult }>("/api/chat/demo/ml/bandit/step", {
+  return apiRequest<{ step: BanditSimulationStepResult }>("/api/chat/sandbox/ml/bandit/step", {
     method: "POST",
     body: JSON.stringify(params),
   });
@@ -166,7 +177,7 @@ export function batchDemoBandit(
   nSteps = 25,
   seed = 42
 ): Promise<{ batch: { steps_executed: number; batch_avg_reward: number; state: BanditSimulationState } }> {
-  return apiRequest("/api/chat/demo/ml/bandit/batch", {
+  return apiRequest("/api/chat/sandbox/ml/bandit/batch", {
     method: "POST",
     body: JSON.stringify({ nSteps, seed }),
   });

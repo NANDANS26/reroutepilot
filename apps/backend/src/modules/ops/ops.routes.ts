@@ -236,22 +236,14 @@ export function createOpsRouter(deps: OpsRoutesDeps): Router {
   }
 
   /**
-   * Development/demo operator login.
-   * Explicitly fails closed in production even if OPS_ACCESS_CODE and OPS_AUTH_SECRET are configured,
-   * because shared-code auth is NOT a production identity provider.
+   * Operator login.
+   * - In production, requires both OPS_AUTH_SECRET and a non-dev OPS_ACCESS_CODE (never uses a dev fallback).
+   * - Issues non-dev session tokens (isDevSession: false) in production; dev session tokens remain rejected in production.
    */
   router.post("/auth/login", (req: RequestWithId, res: Response, next: NextFunction) => {
     try {
       enforceRateLimit(req, "ops_login");
       const isProd = deps.nodeEnv === "production";
-
-      if (isProd) {
-        throw new AppError(
-          "Development/demo operations login is disabled in production. Configure an enterprise SSO/RBAC identity provider.",
-          503,
-          "OPS_PRODUCTION_AUTH_REQUIRED"
-        );
-      }
 
       if (!deps.opsAuthSecret) {
         throw new AppError(
@@ -259,6 +251,22 @@ export function createOpsRouter(deps: OpsRoutesDeps): Router {
           503,
           "OPS_AUTH_UNCONFIGURED"
         );
+      }
+
+      if (isProd) {
+        const configuredCode = deps.opsAccessCode?.trim();
+        if (
+          !configuredCode ||
+          configuredCode.length < 8 ||
+          configuredCode === "12341234" ||
+          /^replace-with/i.test(configuredCode)
+        ) {
+          throw new AppError(
+            "Operations authentication is unavailable because a production OPS_ACCESS_CODE is not configured.",
+            503,
+            "OPS_AUTH_UNCONFIGURED"
+          );
+        }
       }
 
       if (req.body && typeof req.body === "object" && "allowedBrandIds" in req.body) {
@@ -306,7 +314,7 @@ export function createOpsRouter(deps: OpsRoutesDeps): Router {
         }
       }
 
-      const isDevSession = true;
+      const isDevSession = !isProd;
       const token = issueOpsSessionToken(
         {
           operatorId: resolvedOperatorId,
