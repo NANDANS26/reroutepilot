@@ -65,6 +65,11 @@ import {
   type WorkflowStartInput,
 } from "../src/modules/workflow";
 
+// Synthetic test-only placeholder values (>= 32 chars, non-deployable, not real credentials).
+const TEST_ONLY_PHONE_HASH_VALUE = "test-only-synthetic-phone-hash-placeholder-32ch";
+const TEST_ONLY_INTERNAL_TOKEN_VALUE = "test-only-synthetic-internal-token-placeholder";
+const TEST_ONLY_CHAT_TOKEN_VALUE = "test-only-synthetic-chat-token-placeholder-32ch";
+
 function makeProdEnv(overrides: Partial<AppEnv> = {}): AppEnv {
   return {
     NODE_ENV: "production",
@@ -72,8 +77,8 @@ function makeProdEnv(overrides: Partial<AppEnv> = {}): AppEnv {
     LOG_LEVEL: "info",
     FRONTEND_URL: "https://rescue.dellivery.example.com",
     CORS_ALLOWED_ORIGINS: undefined,
-    DATABASE_URL: "postgresql://app:strongpass@db.internal:5432/dellivery_ndr_rescue",
-    PHONE_HASH_SECRET: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+    DATABASE_URL: "postgresql://test_user:test_pass_only@db.internal:5432/dellivery_ndr_rescue",
+    PHONE_HASH_SECRET: TEST_ONLY_PHONE_HASH_VALUE,
     GEMINI_API_KEY: "test-key-placeholder-not-real",
     GEMINI_MODEL: "gemini-3.5-flash-lite",
     GEMINI_TIMEOUT_MS: 15000,
@@ -84,8 +89,8 @@ function makeProdEnv(overrides: Partial<AppEnv> = {}): AppEnv {
     WORKER_CONCURRENCY: 2,
     JOB_LEASE_DURATION_MS: 30000,
     REMINDER_DELAY_MINUTES: 30,
-    INTERNAL_API_TOKEN: "f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2",
-    CHAT_TOKEN_SECRET: "c1d2e3f4a5b6c1d2e3f4a5b6c1d2e3f4a5b6c1d2",
+    INTERNAL_API_TOKEN: TEST_ONLY_INTERNAL_TOKEN_VALUE,
+    CHAT_TOKEN_SECRET: TEST_ONLY_CHAT_TOKEN_VALUE,
     CHAT_TOKEN_TTL_SECONDS: 86400,
     DEMO_MODE_ENABLED: false,
     OPS_AUTH_SECRET: undefined,
@@ -703,12 +708,13 @@ describe("Phase 13 — Production Hardening, Readiness & E2E Verification", () =
 
 describe("Environment boolean parsing and production diagnostic", () => {
   it("parses exact true/false strings with whitespace trimming and rejects invalid boolean strings", () => {
+    // Synthetic test-only fixtures (>= 32 chars, clearly non-deployable).
     const baseProdRaw = {
       NODE_ENV: "production",
-      DATABASE_URL: "postgresql://app:strongpass@db.internal:5432/dellivery_ndr_rescue",
-      PHONE_HASH_SECRET: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
-      CHAT_TOKEN_SECRET: "c1d2e3f4a5b6c1d2e3f4a5b6c1d2e3f4a5b6c1d2",
-      INTERNAL_API_TOKEN: "f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2",
+      DATABASE_URL: "postgresql://test_user:test_pass_only@db.internal:5432/dellivery_ndr_rescue",
+      PHONE_HASH_SECRET: TEST_ONLY_PHONE_HASH_VALUE,
+      CHAT_TOKEN_SECRET: TEST_ONLY_CHAT_TOKEN_VALUE,
+      INTERNAL_API_TOKEN: TEST_ONLY_INTERNAL_TOKEN_VALUE,
       FRONTEND_URL: "https://reroutepilot.vercel.app",
     };
 
