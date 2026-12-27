@@ -423,7 +423,7 @@ export class CustomerChatService {
     conversationId: string;
     brandId: string;
     customerId: string;
-    mode: "customer" | "demo";
+    mode: "customer" | "demo" | "sandbox";
     now?: Date;
   }): Promise<CustomerChatView> {
     const record = await this.readRepo.loadCustomerChatRecord({
@@ -434,14 +434,14 @@ export class CustomerChatService {
     if (!record) {
       throw new AppError("Conversation not found or access denied.", 404, "CONVERSATION_NOT_FOUND");
     }
-    return this.toCustomerView(record, params.mode === "demo", params.now ?? new Date());
+    return this.toCustomerView(record, params.mode !== "customer", params.now ?? new Date());
   }
 
   async sendCustomerMessage(params: {
     conversationId: string;
     brandId: string;
     customerId: string;
-    mode: "customer" | "demo";
+    mode: "customer" | "demo" | "sandbox";
     message: string;
     clientMessageId?: string;
     correlationId?: string;
@@ -486,7 +486,7 @@ export class CustomerChatService {
       );
     }
 
-    const credentials = this.resolveTmsCredentials(record.tenantKeyId, params.mode === "demo");
+    const credentials = this.resolveTmsCredentials(record.tenantKeyId, params.mode !== "customer");
     const turn = await this.workflowEngine.handleCustomerMessage({
       conversationId: record.conversationId,
       customerMessage: params.message,
@@ -506,7 +506,7 @@ export class CustomerChatService {
     }
 
     return {
-      view: this.toCustomerView(updated, params.mode === "demo", params.now ?? new Date()),
+      view: this.toCustomerView(updated, params.mode !== "customer", params.now ?? new Date()),
       duplicateSkipped: turn.duplicateMessageSkipped,
     };
   }
@@ -515,7 +515,7 @@ export class CustomerChatService {
     conversationId: string;
     brandId: string;
     customerId: string;
-    mode: "customer" | "demo";
+    mode: "customer" | "demo" | "sandbox";
     reason?: string;
     now?: Date;
   }): Promise<CustomerChatView> {
@@ -565,6 +565,6 @@ export class CustomerChatService {
       throw new AppError("Conversation state unavailable.", 500, "CONVERSATION_RELOAD_FAILED");
     }
 
-    return this.toCustomerView(updated, params.mode === "demo", params.now ?? new Date());
+    return this.toCustomerView(updated, params.mode !== "customer", params.now ?? new Date());
   }
 }

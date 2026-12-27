@@ -4,7 +4,8 @@ import { useOpsAuth } from "../../app/OpsAuthContext";
 import { fetchOpsBrands, loginOpsOperator } from "../../services/opsApi";
 import { Button } from "../../components/ui";
 
-const DEMO_ACCESS_CODE = "12341234";
+const IS_PRODUCTION = import.meta.env.PROD;
+const DEV_ONLY_ACCESS_CODE = IS_PRODUCTION ? "" : "12341234";
 
 export function OpsLoginView({ onNavigate }: { onNavigate: (path: string) => void }) {
   const { setAuth, setBrands, sessionExpiredMessage, clearSessionExpiredMessage } = useOpsAuth();
@@ -16,14 +17,15 @@ export function OpsLoginView({ onNavigate }: { onNavigate: (path: string) => voi
   const [error, setError] = useState<string | null>(null);
 
   const handleCopyCode = async () => {
+    if (!DEV_ONLY_ACCESS_CODE) return;
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard) {
-        await navigator.clipboard.writeText(DEMO_ACCESS_CODE);
+        await navigator.clipboard.writeText(DEV_ONLY_ACCESS_CODE);
       }
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setAccessCode(DEMO_ACCESS_CODE);
+      setAccessCode(DEV_ONLY_ACCESS_CODE);
     }
   };
 
@@ -33,7 +35,11 @@ export function OpsLoginView({ onNavigate }: { onNavigate: (path: string) => voi
 
     const trimmedCode = accessCode.trim();
     if (!trimmedCode) {
-      setError("Please enter the demo access code (12341234) to sign in.");
+      setError(
+        IS_PRODUCTION
+          ? "Please enter your operator access code to sign in."
+          : "Please enter the demo access code (12341234) to sign in."
+      );
       return;
     }
 
@@ -69,45 +75,48 @@ export function OpsLoginView({ onNavigate }: { onNavigate: (path: string) => voi
           </div>
         </div>
 
-        {/* Demo Access Code Banner */}
-        <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50/80 p-3.5 text-xs text-slate-800">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="font-semibold text-slate-900">Demo access code</p>
-              <p className="mt-0.5 text-slate-700">
-                Use this code:{" "}
-                <strong className="font-mono text-sm tracking-wider text-blue-700">
-                  12341234
-                </strong>
-              </p>
+        {/* Demo Access Code Banner (development only) */}
+        {!IS_PRODUCTION && (
+          <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50/80 p-3.5 text-xs text-slate-800">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-slate-900">Demo access code</p>
+                <p className="mt-0.5 text-slate-700">
+                  Use this code:{" "}
+                  <strong className="font-mono text-sm tracking-wider text-blue-700">
+                    {DEV_ONLY_ACCESS_CODE}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyCode()}
+                aria-label="Copy demo access code"
+                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleCopyCode()}
-              aria-label="Copy demo access code"
-              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                  Copied
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  Copy
-                </>
-              )}
-            </button>
           </div>
-        </div>
+        )}
 
         <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] text-amber-900">
           <div className="flex items-start gap-2">
             <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
             <p>
-              Local development/demo access only. Production deployments fail closed and require an
-              enterprise SSO/RBAC identity provider.
+              {IS_PRODUCTION
+                ? "Protected operations workspace. Sign in with your configured operator access code."
+                : "Local development/demo access only. Production deployments fail closed and require an enterprise SSO/RBAC identity provider."}
             </p>
           </div>
         </div>
@@ -149,7 +158,7 @@ export function OpsLoginView({ onNavigate }: { onNavigate: (path: string) => voi
               type="password"
               value={accessCode}
               onChange={(e) => setAccessCode(e.target.value)}
-              placeholder="Enter 12341234"
+              placeholder={IS_PRODUCTION ? "Enter operator access code" : "Enter 12341234"}
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
           </div>

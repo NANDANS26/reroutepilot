@@ -12,10 +12,13 @@ import { verifyChatAccessToken, type ScopedChatTokenPayload } from "./chat.token
 export interface CustomerChatRoutesDeps {
   chatService?: CustomerChatService;
   demoService?: DemoChatSessionService;
+  sandboxService?: DemoChatSessionService;
   mlClient?: MlClient;
   chatTokenSecret?: string;
   demoModeEnabled?: boolean;
+  publicSandboxEnabled?: boolean;
   rateLimitPerMinute?: number;
+  sandboxRateLimitPerMinute?: number;
 }
 
 const sendMessageSchema = z.object({
@@ -55,15 +58,16 @@ function extractBearerToken(req: Request): string | null {
 export function createCustomerChatRouter(deps: CustomerChatRoutesDeps): Router {
   const router = Router();
   const limitPerMin = deps.rateLimitPerMinute ?? 30;
+  const sandboxLimitPerMin = deps.sandboxRateLimitPerMinute ?? 15;
   const rateBuckets = new Map<string, number[]>();
 
-  function enforceRateLimit(req: Request, scopeKey: string): void {
+  function enforceRateLimit(req: Request, scopeKey: string, maxRequests = limitPerMin): void {
     const now = Date.now();
     const ip = req.ip || "unknown";
     const key = `${ip}:${scopeKey}`;
     const windowStart = now - 60_000;
     const recent = (rateBuckets.get(key) ?? []).filter((ts) => ts > windowStart);
-    if (recent.length >= limitPerMin) {
+    if (recent.length >= maxRequests) {
       throw new AppError(
         "Too many chat requests. Please wait a moment and try again.",
         429,
@@ -74,7 +78,13 @@ export function createCustomerChatRouter(deps: CustomerChatRoutesDeps): Router {
     rateBuckets.set(key, recent);
   }
 
-  function resolveServiceForMode(mode: "customer" | "demo"): CustomerChatService {
+  function resolveServiceForMode(mode: "customer" | "demo" | "sandbox"): CustomerChatService {
+    if (mode === "sandbox") {
+      if (!deps.publicSandboxEnabled || !deps.sandboxService) {
+        throw new AppError("Public sandbox mode is disabled.", 403, "SANDBOX_DISABLED");
+      }
+      return deps.sandboxService.chatService;
+    }
     if (mode === "demo") {
       if (!deps.demoModeEnabled || !deps.demoService) {
         throw new AppError("Demo chat mode is disabled.", 403, "DEMO_MODE_DISABLED");
@@ -135,108 +145,139 @@ export function createCustomerChatRouter(deps: CustomerChatRoutesDeps): Router {
     }
   }
 
-  router.post("/demo/sessions", async (req: RequestWithId, res: Response, next: NextFunction) => {
-    try {
-      if (!deps.demoModeEnabled || !deps.demoService) {
-        throw new AppError("Synthetic demo mode is disabled.", 403, "DEMO_MODE_DISABLED");
-      }
-      enforceRateLimit(req, "demo_session");
-
-      const parsed = createDemoSessionSchema.safeParse(req.body);
-      if (!parsed.success) {
-        throw new AppError("Invalid demo session parameters.", 400, "VALIDATION_ERROR");
-      }
-
-      const result = await deps.demoService.createDemoSession(parsed.data);
-      sendSuccess(res, result, 201, req.requestId);
-    } catch (err) {
-      next(err);
+  function resolveSandboxOrDemoContext(target: "demo" | "sandbox"): {
+    enabled: boolean;
+    service?: DemoChatSessionService;
+    disabledError: AppError;
+    limit: number;
+  } {
+    if (target === "sandbox") {
+      return {
+        enabled: Boolean(deps.publicSandboxEnabled && deps.sandboxService),
+        service: deps.sandboxService,
+        disabledError: new AppError("Public sandbox mode is disabled.", 403, "SANDBOX_DISABLED"),
+        limit: sandboxLimitPerMin,
+      };
     }
-  });
+    return {
+      enabled: Boolean(deps.demoModeEnabled && deps.demoService),
+      service: deps.demoService,
+      disabledError: new AppError("Synthetic demo mode is disabled.", 403, "DEMO_MODE_DISABLED"),
+      limit: limitPerMin,
+    };
+  }
 
-  router.get(
-    "/demo/conversations/:conversationId/journey",
-    requireScopedChatAuth,
-    async (req: AuthenticatedChatRequest, res: Response, next: NextFunction) => {
+  function registerInteractiveRoutes(prefix: "demo" | "sandbox"): void {
+    router.post(`/${prefix}/sessions`, async (req: RequestWithId, res: Response, next: NextFunction) => {
       try {
-        const auth = req.chatAuth!;
-        if (auth.mode !== "demo" || !deps.demoModeEnabled || !deps.demoService) {
-          throw new AppError("Demo journey inspector is only available for synthetic demo sessions.", 403, "DEMO_MODE_DISABLED");
+        const ctx = resolveSandboxOrDemoContext(prefix);
+        if (!ctx.enabled || !ctx.service) {
+          throw ctx.disabledError;
         }
-        const journey = await deps.demoService.getDemoJourneyView({
-          conversationId: auth.conversationId,
-          brandId: auth.brandId,
-          customerId: auth.customerId,
-        });
-        if (!journey) {
-          throw new AppError("Demo conversation not found.", 404, "NOT_FOUND");
+        enforceRateLimit(req, `${prefix}_session`, ctx.limit);
+
+        const parsed = createDemoSessionSchema.safeParse(req.body);
+        if (!parsed.success) {
+          throw new AppError("Invalid demo session parameters.", 400, "VALIDATION_ERROR");
         }
-        sendSuccess(res, { journey }, 200, req.requestId);
+
+        const result = await ctx.service.createDemoSession(parsed.data);
+        sendSuccess(res, { ...result, isSandbox: prefix === "sandbox" }, 201, req.requestId);
       } catch (err) {
         next(err);
       }
-    }
-  );
+    });
+
+    router.get(
+      `/${prefix}/conversations/:conversationId/journey`,
+      requireScopedChatAuth,
+      async (req: AuthenticatedChatRequest, res: Response, next: NextFunction) => {
+        try {
+          const auth = req.chatAuth!;
+          const ctx = resolveSandboxOrDemoContext(prefix);
+          if (auth.mode !== prefix || !ctx.enabled || !ctx.service) {
+            throw ctx.disabledError;
+          }
+          const journey = await ctx.service.getDemoJourneyView({
+            conversationId: auth.conversationId,
+            brandId: auth.brandId,
+            customerId: auth.customerId,
+          });
+          if (!journey) {
+            throw new AppError("Conversation not found.", 404, "NOT_FOUND");
+          }
+          sendSuccess(res, { journey }, 200, req.requestId);
+        } catch (err) {
+          next(err);
+        }
+      }
+    );
+
+    router.post(
+      `/${prefix}/conversations/:conversationId/failure-simulation`,
+      requireScopedChatAuth,
+      async (req: AuthenticatedChatRequest, res: Response, next: NextFunction) => {
+        try {
+          const auth = req.chatAuth!;
+          const ctx = resolveSandboxOrDemoContext(prefix);
+          if (auth.mode !== prefix || !ctx.enabled || !ctx.service) {
+            throw ctx.disabledError;
+          }
+          const parsed = failureSimSchema.safeParse(req.body ?? {});
+          if (!parsed.success) {
+            throw new AppError("Invalid failure simulation mode.", 400, "VALIDATION_ERROR");
+          }
+          const mode = await ctx.service.setFailureSimulation({
+            conversationId: auth.conversationId,
+            brandId: auth.brandId,
+            customerId: auth.customerId,
+            mode: parsed.data.mode,
+          });
+          if (!mode) {
+            throw new AppError("Conversation not found.", 404, "NOT_FOUND");
+          }
+          sendSuccess(res, { failureSimulation: mode, isSynthetic: true }, 200, req.requestId);
+        } catch (err) {
+          next(err);
+        }
+      }
+    );
+
+    router.post(
+      `/${prefix}/conversations/:conversationId/reset`,
+      requireScopedChatAuth,
+      async (req: AuthenticatedChatRequest, res: Response, next: NextFunction) => {
+        try {
+          const auth = req.chatAuth!;
+          const ctx = resolveSandboxOrDemoContext(prefix);
+          if (auth.mode !== prefix || !ctx.enabled || !ctx.service) {
+            throw ctx.disabledError;
+          }
+          const result = await ctx.service.resetDemoSession({
+            conversationId: auth.conversationId,
+            brandId: auth.brandId,
+            customerId: auth.customerId,
+          });
+          if (result.conflict) {
+            throw new AppError("Cannot reset while a TMS operation is IN_PROGRESS.", 409, "CONFLICT");
+          }
+          if (!result.reset) {
+            throw new AppError("Conversation not found.", 404, "NOT_FOUND");
+          }
+          sendSuccess(res, { reset: true }, 200, req.requestId);
+        } catch (err) {
+          next(err);
+        }
+      }
+    );
+  }
 
   const failureSimSchema = z.object({
     mode: z.enum(["NONE", "TMS_FAILURE", "TMS_TIMEOUT", "INVALID_SLOT", "ADDRESS_REJECTED"]),
   });
 
-  router.post(
-    "/demo/conversations/:conversationId/failure-simulation",
-    requireScopedChatAuth,
-    async (req: AuthenticatedChatRequest, res: Response, next: NextFunction) => {
-      try {
-        const auth = req.chatAuth!;
-        if (auth.mode !== "demo" || !deps.demoModeEnabled || !deps.demoService) {
-          throw new AppError("Demo failure simulation is disabled.", 403, "DEMO_MODE_DISABLED");
-        }
-        const parsed = failureSimSchema.safeParse(req.body ?? {});
-        if (!parsed.success) {
-          throw new AppError("Invalid failure simulation mode.", 400, "VALIDATION_ERROR");
-        }
-        const mode = await deps.demoService.setFailureSimulation({
-          conversationId: auth.conversationId,
-          brandId: auth.brandId,
-          customerId: auth.customerId,
-          mode: parsed.data.mode,
-        });
-        if (!mode) {
-          throw new AppError("Demo conversation not found.", 404, "NOT_FOUND");
-        }
-        sendSuccess(res, { failureSimulation: mode, isSynthetic: true }, 200, req.requestId);
-      } catch (err) {
-        next(err);
-      }
-    }
-  );
-
-  router.post(
-    "/demo/conversations/:conversationId/reset",
-    requireScopedChatAuth,
-    async (req: AuthenticatedChatRequest, res: Response, next: NextFunction) => {
-      try {
-        const auth = req.chatAuth!;
-        if (auth.mode !== "demo" || !deps.demoModeEnabled || !deps.demoService) {
-          throw new AppError("Demo reset is disabled.", 403, "DEMO_MODE_DISABLED");
-        }
-        const result = await deps.demoService.resetDemoSession({
-          conversationId: auth.conversationId,
-          brandId: auth.brandId,
-          customerId: auth.customerId,
-        });
-        if (result.conflict) {
-          throw new AppError("Cannot reset demo while a TMS operation is IN_PROGRESS.", 409, "CONFLICT");
-        }
-        if (!result.reset) {
-          throw new AppError("Demo conversation not found.", 404, "NOT_FOUND");
-        }
-        sendSuccess(res, { reset: true }, 200, req.requestId);
-      } catch (err) {
-        next(err);
-      }
-    }
-  );
+  registerInteractiveRoutes("demo");
+  registerInteractiveRoutes("sandbox");
 
   router.post(
     "/demo/ml/predict-recovery",

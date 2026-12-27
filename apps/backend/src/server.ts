@@ -68,6 +68,18 @@ const demoService =
         geminiModel: env.GEMINI_MODEL,
         mlClient,
         prisma: env.DATABASE_URL ? getPrismaClient() : undefined,
+        mode: "demo",
+      })
+    : undefined;
+
+// Production-safe public sandbox: always uses isolated in-memory storage and dry-run TMS (never touches Prisma or live TMS).
+const sandboxService =
+  env.PUBLIC_SANDBOX_ENABLED && effectiveChatSecret
+    ? new DemoChatSessionService(effectiveChatSecret, {
+        geminiApiKey: env.GEMINI_API_KEY,
+        geminiModel: env.GEMINI_MODEL,
+        mlClient,
+        mode: "sandbox",
       })
     : undefined;
 
@@ -265,9 +277,12 @@ const app = createApp({
   evalConversation,
   customerChat: {
     demoService,
+    sandboxService,
     mlClient,
     chatTokenSecret: effectiveChatSecret,
     demoModeEnabled: env.DEMO_MODE_ENABLED && Boolean(effectiveChatSecret),
+    publicSandboxEnabled: env.PUBLIC_SANDBOX_ENABLED && Boolean(effectiveChatSecret),
+    sandboxRateLimitPerMinute: env.PUBLIC_SANDBOX_RATE_LIMIT_PER_MIN,
   },
   ops: {
     opsService,

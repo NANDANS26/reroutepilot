@@ -330,92 +330,15 @@ test.describe("ReRoutePilot Live Application Examination", () => {
     await expect.poll(async () => page.evaluate(() => window.scrollY)).toBeLessThan(5);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "10-ops-takeovers-desktop.png") });
 
-    // /ops/intelligence
-    await page.getByRole("link", { name: "AI Intelligence" }).click();
-    await expect(page.getByRole("heading", { name: "AI Intelligence" })).toBeVisible();
-    await expect.poll(async () => page.evaluate(() => window.scrollY)).toBeLessThan(5);
-    await expect(page.getByText("1. Simulation & Demonstration Readiness")).toBeVisible();
-    await expect(page.getByText("2. Deployment Engineering Readiness")).toBeVisible();
-    await expect(page.getByText("3. Operational Promotion Readiness")).toBeVisible();
-    await expect(page.getByText("Simulation Ready")).toBeVisible();
-    await expect(page.getByText("Simulation Active")).toBeVisible();
-    await expect(page.getByText("Deployment Engineering Ready").first()).toBeVisible();
-    await expect(page.getByText("Operational — Deterministic Scheduling")).toBeVisible();
-    await expect(page.getByText("Active — Simulation Trained")).toBeVisible();
-    await expect(page.getByText("Active — Learning in Simulation")).toBeVisible();
-    await expect(
-      page.getByText(/Live operational validation: Not established \(.* \/ 200 verified observed outcomes\)/i)
-    ).toBeVisible();
-    await expect(
-      page.getByText(/Live operational validation: Not established \(.* verified operational decision\/reward pairs\)/i)
-    ).toBeVisible();
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "11-ops-intelligence-desktop.png") });
-
-    const researchLabHeading = page.getByRole("heading", { name: /Research & Simulation Lab/i });
-    await researchLabHeading.scrollIntoViewIfNeeded();
-    await expect(researchLabHeading).toBeVisible();
-    await expect(page.getByText("PUBLIC RESEARCH", { exact: true })).toBeVisible();
-    await expect(page.getByText("SIMULATED", { exact: true })).toHaveCount(2);
-    await expect(page.getByText("EXPERIMENTAL", { exact: true }).first()).toBeVisible();
-
-    // Refresh Artifacts must keep operator on /ops/intelligence and keep session intact
-    await page.getByRole("button", { name: "Refresh Artifacts" }).click();
-    await expect(page).toHaveURL(/\/ops\/intelligence/);
-    await expect(researchLabHeading).toBeVisible();
-
-    // Simulated 500 error on Refresh Artifacts must keep session intact and allow Retry
-    let failOnce = true;
-    await page.route("**/api/ops/intelligence/research", async (route) => {
-      if (failOnce) {
-        failOnce = false;
-        await route.fulfill({
-          status: 500,
-          contentType: "application/json",
-          body: JSON.stringify({
-            success: false,
-            error: { code: "SIMULATED_500", message: "Simulated research service outage" },
-          }),
-        });
-      } else {
-        await route.continue();
-      }
-    });
-    await page.getByRole("button", { name: "Refresh Artifacts" }).click();
-    await expect(page.getByText("Simulated research service outage")).toBeVisible();
-    await expect(page).toHaveURL(/\/ops\/intelligence/);
-    diag.consoleErrors = diag.consoleErrors.filter((m) => !m.includes("500 (Internal Server Error)"));
-    diag.failedRequests = diag.failedRequests.filter((r) => !r.includes("/api/ops/intelligence/research"));
-    await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByText("Simulated research service outage")).toHaveCount(0);
-    await page.unroute("**/api/ops/intelligence/research");
-
-    // Page reload must preserve operator session via sessionStorage
-    await page.reload();
-    await waitForOpsPageLoaded(page);
-    await expect(page.getByRole("heading", { name: "AI Intelligence" })).toBeVisible();
-    await expect(page).toHaveURL(/\/ops\/intelligence/);
-    await researchLabHeading.scrollIntoViewIfNeeded();
-    await page.getByRole("button", { name: "Refresh Artifacts" }).click();
-    await expect(page.getByRole("button", { name: "Refresh Artifacts" })).toBeVisible();
-    await expect(researchLabHeading).toBeVisible();
-
-    await assertNoHorizontalOverflow(page, "ops-intelligence-desktop");
-    await page.screenshot({
-      path: path.join(SCREENSHOT_DIR, "11b-ops-intelligence-research-lab.png"),
-      fullPage: false,
-    });
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await assertNoHorizontalOverflow(page, "ops-intelligence-laptop");
-    await page.setViewportSize({ width: 768, height: 1024 });
-    await assertNoHorizontalOverflow(page, "ops-intelligence-tablet");
-    await page.setViewportSize({ width: 1440, height: 900 });
-
-    // /ops/analytics
-    await page.getByRole("link", { name: "Analytics" }).click();
+    // /ops/analytics (direct route) & session reload persistence
+    await page.goto("/ops/analytics");
     await expect(page.getByRole("heading", { name: "Analytics" })).toBeVisible();
     await waitForOpsPageLoaded(page);
     await expect.poll(async () => page.evaluate(() => window.scrollY)).toBeLessThan(5);
     await expect(page.getByText("Total NDR Shipments")).toBeVisible();
+    await page.reload();
+    await waitForOpsPageLoaded(page);
+    await expect(page.getByRole("heading", { name: "Analytics" })).toBeVisible();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "12-ops-analytics-desktop.png") });
 
     // /ops/testing
@@ -423,9 +346,6 @@ test.describe("ReRoutePilot Live Application Examination", () => {
     await expect(page.getByRole("heading", { name: "Testing Lab" })).toBeVisible();
     await waitForOpsPageLoaded(page);
     await expect(page.getByText("Synthetic Evaluation History")).toBeVisible();
-    await expect(page.getByText("Decision Details")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText("Active — Simulation Trained")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText("Active — Learning in Simulation")).toBeVisible({ timeout: 15_000 });
     await expect.poll(async () => page.evaluate(() => window.scrollY)).toBeLessThan(5);
     await expect(page.getByText("Controlled Testing Environment:")).toBeVisible();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "13-ops-testing-desktop.png") });

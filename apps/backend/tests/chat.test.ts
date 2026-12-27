@@ -366,3 +366,83 @@ describe("Demo customer collision-safe upsert", () => {
     expect(awbs.size).toBe(10);
   });
 });
+
+describe("Production-Safe Public Sandbox (/api/chat/sandbox/*)", () => {
+  it("allows synthetic sandbox sessions when DEMO_MODE_ENABLED is false while keeping /demo disabled and enforcing rate limits", async () => {
+    const sandboxSecret = "test-sandbox-secret-at-least-32-characters";
+    const sandboxService = new DemoChatSessionService(sandboxSecret, {
+      mode: "sandbox",
+    });
+
+    const app = createApp({
+      customerChat: {
+        sandboxService,
+        chatTokenSecret: sandboxSecret,
+        demoModeEnabled: false,
+        publicSandboxEnabled: true,
+        sandboxRateLimitPerMinute: 3,
+      },
+    });
+
+    // 1. Legacy unrestricted /demo/sessions must remain 403 DEMO_MODE_DISABLED
+    const demoRes = await request(app)
+      .post("/api/chat/demo/sessions")
+      .send({ scenario: "CUSTOMER_NOT_REACHABLE", language: "EN" });
+    expect(demoRes.status).toBe(403);
+    expect(demoRes.body.error.code).toBe("DEMO_MODE_DISABLED");
+
+    // 2. Invalid sandbox input returns 400
+    const badRes = await request(app)
+      .post("/api/chat/sandbox/sessions")
+      .send({ scenario: "UNKNOWN_SCENARIO" });
+    expect(badRes.status).toBe(400);
+
+    // 3. Valid sandbox session creation succeeds (isolated in-memory synthetic shipment)
+    const createRes = await request(app)
+      .post("/api/chat/sandbox/sessions")
+      .send({ scenario: "CUSTOMER_NOT_REACHABLE", language: "EN" });
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.data.isSandbox).toBe(true);
+    expect(createRes.body.data.view.shipment.awb).toMatch(/^(DEMO-AWB-|RP-DEMO-)/);
+    expect(createRes.body.data.view.isDemo).toBe(true);
+
+    const token = createRes.body.data.accessToken as string;
+    const convId = createRes.body.data.view.conversationId as string;
+
+    // 4. Customer message works with sandbox token and enforces safety/STOP policy
+    const msgRes = await request(app)
+      .post(`/api/chat/conversations/${convId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ message: "STOP", clientMessageId: "sbx_stop_1" });
+    expect(msgRes.status).toBe(200);
+    expect(msgRes.body.data.view.optedOut).toBe(true);
+    expect(msgRes.body.data.view.canReply).toBe(false);
+    expect(msgRes.body.data.view.actionStage).toBe("CUSTOMER_OPTED_OUT");
+
+    // 4b. Subsequent sandbox session for a new visitor is NOT blocked by previous session's STOP
+    const isolatedRes = await request(app)
+      .post("/api/chat/sandbox/sessions")
+      .send({ scenario: "COD_NOT_READY", language: "EN" });
+    expect(isolatedRes.status).toBe(201);
+    expect(isolatedRes.body.data.view.optedOut).toBe(false);
+
+    // 5. Journey & reset work on /sandbox/* for sandbox token, and reject /demo/*
+    const journeyRes = await request(app)
+      .get(`/api/chat/sandbox/conversations/${convId}/journey`)
+      .set("Authorization", `Bearer ${token}`);
+    expect(journeyRes.status).toBe(200);
+    expect(journeyRes.body.data.journey.isSynthetic).toBe(true);
+
+    const demoJourneyRes = await request(app)
+      .get(`/api/chat/demo/conversations/${convId}/journey`)
+      .set("Authorization", `Bearer ${token}`);
+    expect(demoJourneyRes.status).toBe(403);
+
+    // 6. Rate limiting triggers 429 after 2 requests in 60s (badRes + createRes already used 2)
+    const rateLimited = await request(app)
+      .post("/api/chat/sandbox/sessions")
+      .send({ scenario: "ADDRESS_ISSUE", language: "EN" });
+    expect(rateLimited.status).toBe(429);
+    expect(rateLimited.body.error.code).toBe("RATE_LIMITED");
+  });
+});

@@ -6,7 +6,7 @@ export interface ScopedChatTokenPayload {
   conversationId: string;
   brandId: string;
   customerId: string;
-  mode: "customer" | "demo";
+  mode: "customer" | "demo" | "sandbox";
   exp: number;
 }
 
@@ -36,7 +36,7 @@ export function issueChatAccessToken(
     conversationId: string;
     brandId: string;
     customerId: string;
-    mode: "customer" | "demo";
+    mode: "customer" | "demo" | "sandbox";
     ttlSeconds?: number;
     now?: Date;
   },
@@ -114,7 +114,8 @@ export function verifyChatAccessToken(
     typeof (parsed as ScopedChatTokenPayload).brandId !== "string" ||
     typeof (parsed as ScopedChatTokenPayload).customerId !== "string" ||
     ((parsed as ScopedChatTokenPayload).mode !== "customer" &&
-      (parsed as ScopedChatTokenPayload).mode !== "demo") ||
+      (parsed as ScopedChatTokenPayload).mode !== "demo" &&
+      (parsed as ScopedChatTokenPayload).mode !== "sandbox") ||
     typeof (parsed as ScopedChatTokenPayload).exp !== "number"
   ) {
     throw new AppError("Malformed conversation access token.", 401, "INVALID_CHAT_TOKEN");

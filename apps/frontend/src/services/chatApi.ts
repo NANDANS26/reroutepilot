@@ -10,11 +10,14 @@ import { apiRequest } from "./api";
 export function createDemoChatSession(params: {
   scenario: DemoScenarioId;
   language?: LanguageCode;
-}): Promise<{ accessToken: string; view: CustomerChatView }> {
-  return apiRequest<{ accessToken: string; view: CustomerChatView }>("/api/chat/demo/sessions", {
-    method: "POST",
-    body: JSON.stringify(params),
-  });
+}): Promise<{ accessToken: string; view: CustomerChatView; isSandbox?: boolean }> {
+  return apiRequest<{ accessToken: string; view: CustomerChatView; isSandbox?: boolean }>(
+    "/api/chat/sandbox/sessions",
+    {
+      method: "POST",
+      body: JSON.stringify(params),
+    }
+  );
 }
 
 export function fetchCustomerChat(
@@ -74,7 +77,7 @@ export function fetchDemoJourney(
   accessToken: string
 ): Promise<{ journey: DemoJourneyView }> {
   return apiRequest<{ journey: DemoJourneyView }>(
-    `/api/chat/demo/conversations/${encodeURIComponent(conversationId)}/journey`,
+    `/api/chat/sandbox/conversations/${encodeURIComponent(conversationId)}/journey`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -89,7 +92,7 @@ export function setDemoFailureSimulation(params: {
   mode: DemoFailureMode;
 }): Promise<{ failureSimulation: DemoFailureMode; isSynthetic: true }> {
   return apiRequest<{ failureSimulation: DemoFailureMode; isSynthetic: true }>(
-    `/api/chat/demo/conversations/${encodeURIComponent(params.conversationId)}/failure-simulation`,
+    `/api/chat/sandbox/conversations/${encodeURIComponent(params.conversationId)}/failure-simulation`,
     {
       method: "POST",
       headers: {
@@ -111,7 +114,7 @@ export function resetDemoConversation(params: {
   accessToken: string;
 }): Promise<{ reset: boolean }> {
   return apiRequest<{ reset: boolean }>(
-    `/api/chat/demo/conversations/${encodeURIComponent(params.conversationId)}/reset`,
+    `/api/chat/sandbox/conversations/${encodeURIComponent(params.conversationId)}/reset`,
     {
       method: "POST",
       headers: {

@@ -164,7 +164,7 @@ describe("ReRoutePilot Public, Guided Demo & Playground", () => {
     let msgSent = false;
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
-      if (url.endsWith("/api/chat/demo/sessions")) {
+      if (url.endsWith("/api/chat/sandbox/sessions")) {
         return Promise.resolve(
           jsonResponse({
             success: true,
@@ -267,7 +267,7 @@ describe("ReRoutePilot Public, Guided Demo & Playground", () => {
     let failedMode = false;
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
-      if (url.endsWith("/api/chat/demo/sessions")) {
+      if (url.endsWith("/api/chat/sandbox/sessions")) {
         return Promise.resolve(
           jsonResponse({
             success: true,

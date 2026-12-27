@@ -350,7 +350,7 @@ class InMemoryDemoStore
     const ndrEventId = `demo_ndr_${idSuffix}`;
     const customerId = `demo_cust_${idSuffix}`;
     const awb = `DEMO-AWB-${idSuffix}`;
-    const phoneHash = computePhoneHash("9999000001", DEMO_PHONE_SECRET);
+    const phoneHash = computePhoneHash(`demo-session:${brandId}:${randomUUID()}`, DEMO_PHONE_SECRET);
 
     const paymentMode = scenario === "COD_NOT_READY" ? PaymentMode.COD : PaymentMode.COD;
     const bundle: WorkflowConversationBundle = {
@@ -1089,6 +1089,7 @@ export class DemoChatSessionService {
   private readonly aiMode: "LIVE_GEMINI" | "DETERMINISTIC_DEMO";
   public readonly chatService: CustomerChatService;
   private readonly workflowEngine: NdrRescueWorkflowEngine;
+  private readonly sessionMode: "demo" | "sandbox";
 
   constructor(
     private readonly chatTokenSecret: string,
@@ -1097,9 +1098,11 @@ export class DemoChatSessionService {
       geminiModel?: string;
       mlClient?: MlClient;
       prisma?: PrismaClient;
+      mode?: "demo" | "sandbox";
     } = {}
   ) {
     this.prisma = options.prisma;
+    this.sessionMode = options.mode ?? "demo";
     const llmProvider: LlmProvider = options.geminiApiKey
       ? new GeminiLlmProvider({
           apiKey: options.geminiApiKey,
@@ -1257,7 +1260,7 @@ export class DemoChatSessionService {
         conversationId: turn.conversationId,
         brandId: seeded.brandId,
         customerId: seeded.customerId,
-        mode: "demo",
+        mode: this.sessionMode,
       },
       this.chatTokenSecret
     );
@@ -1266,7 +1269,7 @@ export class DemoChatSessionService {
       conversationId: turn.conversationId,
       brandId: seeded.brandId,
       customerId: seeded.customerId,
-      mode: "demo",
+      mode: this.sessionMode,
     });
 
     return { accessToken, view };

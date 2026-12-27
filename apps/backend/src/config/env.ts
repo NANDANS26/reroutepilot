@@ -44,6 +44,8 @@ export const envSchema = z.object({
   CHAT_TOKEN_SECRET: z.string().min(16).optional(),
   CHAT_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(604_800).default(86_400),
   DEMO_MODE_ENABLED: parseEnvBoolean(true),
+  PUBLIC_SANDBOX_ENABLED: parseEnvBoolean(true),
+  PUBLIC_SANDBOX_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(1).max(120).default(15),
   EVAL_ENDPOINTS_ENABLED: parseEnvBoolean(true),
   OPS_AUTH_SECRET: z.string().min(16).optional(),
   OPS_SESSION_TTL_SECONDS: z.coerce.number().int().min(300).max(86_400).default(28_800),
