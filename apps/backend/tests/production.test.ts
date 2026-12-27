@@ -14,7 +14,13 @@ import {
   ShipmentStatus,
 } from "@prisma/client";
 import { createApp } from "../src/app";
-import { resolveCorsAllowedOrigins, validateProductionEnv, type AppEnv } from "../src/config/env";
+import {
+  envSchema,
+  getProductionEnvDiagnostic,
+  resolveCorsAllowedOrigins,
+  validateProductionEnv,
+  type AppEnv,
+} from "../src/config/env";
 import {
   AgentOrchestrator,
   GeminiLlmProvider,
@@ -692,5 +698,74 @@ describe("Phase 13 — Production Hardening, Readiness & E2E Verification", () =
     expect(turn.operationType).toBeUndefined();
     expect(fakeTms.calls.filter((c) => c.method === "scheduleReattempt")).toHaveLength(0);
     expect(turn.responseText).not.toContain("secret_e2e_key");
+  });
+});
+
+describe("Environment boolean parsing and production diagnostic", () => {
+  it("parses exact true/false strings with whitespace trimming and rejects invalid boolean strings", () => {
+    const baseProdRaw = {
+      NODE_ENV: "production",
+      DATABASE_URL: "postgresql://app:strongpass@db.internal:5432/dellivery_ndr_rescue",
+      PHONE_HASH_SECRET: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+      CHAT_TOKEN_SECRET: "c1d2e3f4a5b6c1d2e3f4a5b6c1d2e3f4a5b6c1d2",
+      INTERNAL_API_TOKEN: "f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2",
+      FRONTEND_URL: "https://reroutepilot.vercel.app",
+    };
+
+    const falseRes = envSchema.safeParse({
+      ...baseProdRaw,
+      DEMO_MODE_ENABLED: "false",
+      WORKER_ENABLED: " false ",
+      EVAL_ENDPOINTS_ENABLED: "TRUE",
+      OUTCOME_SYNC_ENABLED: "FALSE",
+    });
+    expect(falseRes.success).toBe(true);
+    if (falseRes.success) {
+      expect(falseRes.data.DEMO_MODE_ENABLED).toBe(false);
+      expect(falseRes.data.WORKER_ENABLED).toBe(false);
+      expect(falseRes.data.EVAL_ENDPOINTS_ENABLED).toBe(true);
+      expect(falseRes.data.OUTCOME_SYNC_ENABLED).toBe(false);
+      expect(() => validateProductionEnv(falseRes.data)).not.toThrow();
+
+      const diag = getProductionEnvDiagnostic(falseRes.data);
+      expect(diag).toEqual({
+        nodeEnvIsProduction: true,
+        databaseUrlValid: true,
+        phoneHashSecretValid: true,
+        chatTokenSecretValid: true,
+        internalApiTokenValid: true,
+        demoModeDisabled: true,
+        corsOriginsValid: true,
+      });
+    }
+
+    const trueRes = envSchema.safeParse({
+      ...baseProdRaw,
+      DEMO_MODE_ENABLED: " true ",
+    });
+    expect(trueRes.success).toBe(true);
+    if (trueRes.success) {
+      expect(trueRes.data.DEMO_MODE_ENABLED).toBe(true);
+      expect(() => validateProductionEnv(trueRes.data)).toThrow(
+        /DEMO_MODE_ENABLED must be false in production/
+      );
+    }
+
+    const missingRes = envSchema.safeParse({
+      ...baseProdRaw,
+    });
+    expect(missingRes.success).toBe(true);
+    if (missingRes.success) {
+      expect(missingRes.data.DEMO_MODE_ENABLED).toBe(true);
+      expect(missingRes.data.WORKER_ENABLED).toBe(false);
+    }
+
+    for (const bad of ["yes", "no", "1", "0", "invalid"]) {
+      const badRes = envSchema.safeParse({
+        ...baseProdRaw,
+        DEMO_MODE_ENABLED: bad,
+      });
+      expect(badRes.success).toBe(false);
+    }
   });
 });
