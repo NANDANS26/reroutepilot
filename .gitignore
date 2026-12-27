@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Generated / temporary
+.cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+tmp/
+temp/
+*.tmp
+test-results/
+playwright-report/
+
+# Local source materials & raw datasets (keep out of public repo)
+1797841775583-dellivery_pack_v1.1.zip
+*.zip
+phases_list.txt
+plan.txt
+ndr_events.jsonl
+sample_conversations.jsonl
+data/raw/
+
+# ML workspace raw/interim/processed data, venv, and trained binary artifacts
+ml/.venv/
+ml/data/raw/
+ml/data/interim/
+ml/data/processed/
+ml/artifacts/
+*.pkl
+*.joblib
+*.cbm
+*.ftz
+*.bin
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

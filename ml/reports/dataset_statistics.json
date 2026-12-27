@@ -1,0 +1,88 @@
+{
+  "generated_at": "2026-12-24T14:55:49.562997+00:00",
+  "ndr": {
+    "dataset_path": "D:\\NANDAN.S\\ENGINEERING\\STARTUPS\\accio\\data\\raw\\ndr_events.jsonl",
+    "fingerprint": "sha256:3840b37a3be173c8",
+    "valid_records": 2000,
+    "unique_awbs": 2000,
+    "duplicate_ndr_ids": 0,
+    "invalid_records": 0,
+    "missing_fields": {
+      "courier_remark": 0,
+      "cod_amount": 0,
+      "preferred_language": 613,
+      "pincode": 0
+    },
+    "reason_distribution": {
+      "CUSTOMER_NOT_REACHABLE": 757,
+      "ADDRESS_ISSUE": 462,
+      "FUTURE_DELIVERY_REQUESTED": 270,
+      "CUSTOMER_REFUSED": 266,
+      "COD_NOT_READY": 245
+    },
+    "payment_mode_distribution": {
+      "COD": 2000
+    },
+    "has_independent_delivery_outcomes": false,
+    "split_counts": {
+      "train": 1400,
+      "val": 300,
+      "test": 300
+    }
+  },
+  "protected_gold_conversations": {
+    "dataset_path": "D:\\NANDAN.S\\ENGINEERING\\STARTUPS\\accio\\data\\raw\\sample_conversations.jsonl",
+    "fingerprint": "sha256:1680220df6d1a074",
+    "total_conversations": 300,
+    "zero_turn_conversations": 21,
+    "total_customer_messages": 499,
+    "language_distribution_conversations": {
+      "EN": 94,
+      "HINGLISH": 88,
+      "HI": 69,
+      "TA": 49
+    },
+    "gold_action_distribution": {
+      "address_update": 55,
+      "reattempt": 97,
+      "no_reply": 21,
+      "rto": 26,
+      "opt_out": 15,
+      "close_politely": 20,
+      "prepaid": 31,
+      "redirect": 18,
+      "no_promise": 17
+    },
+    "intent_distribution_messages": {
+      "CONFIRMATION": 209,
+      "REQUEST_REATTEMPT": 97,
+      "ADDRESS_UPDATE": 66,
+      "OTHER": 38,
+      "REQUEST_PREPAID": 31,
+      "REFUSAL": 26,
+      "ASK_CLARIFICATION": 17,
+      "OPT_OUT": 15
+    },
+    "protected_eval_only": true
+  },
+  "synthetic_intent_corpus": {
+    "train_rows": 133,
+    "val_rows": 45,
+    "intent_distribution_train": {
+      "REQUEST_REATTEMPT": 26,
+      "ADDRESS_UPDATE": 19,
+      "CONFIRMATION": 17,
+      "REQUEST_PREPAID": 16,
+      "OTHER": 16,
+      "OPT_OUT": 15,
+      "ASK_CLARIFICATION": 13,
+      "REFUSAL": 11
+    },
+    "language_distribution_train": {
+      "EN": 38,
+      "HINGLISH": 37,
+      "HI": 31,
+      "TA": 27
+    }
+  }
+}

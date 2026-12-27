@@ -1,0 +1,22 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-12-24T14:55:49.562997+00:00",
+  "sources": {
+    "ndr_events": {
+      "fingerprint": "sha256:3840b37a3be173c8",
+      "records": 2000
+    },
+    "sample_conversations_gold": {
+      "fingerprint": "sha256:1680220df6d1a074",
+      "conversations": 300,
+      "policy": "EVALUATION_ONLY_NEVER_TRAIN"
+    }
+  },
+  "processed_outputs": {
+    "ndr_train": 1400,
+    "ndr_val": 300,
+    "ndr_test": 300,
+    "intent_train": 133,
+    "intent_val": 45
+  }
+}

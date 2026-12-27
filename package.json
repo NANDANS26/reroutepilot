@@ -1,0 +1,37 @@
+{
+  "name": "dellivery-ndr-rescue",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ReRoutePilot — AI-powered delivery recovery and exception management platform (Every delivery deserves a second route.)",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:frontend": "npm run dev --workspace=@dellivery/frontend",
+    "dev:backend": "npm run dev --workspace=@dellivery/backend",
+    "build": "npm run build --workspace=@dellivery/backend && npm run build --workspace=@dellivery/frontend",
+    "build:frontend": "npm run build --workspace=@dellivery/frontend",
+    "build:backend": "npm run build --workspace=@dellivery/backend",
+    "start:backend": "npm run start --workspace=@dellivery/backend",
+    "start:worker": "npm run start:worker --workspace=@dellivery/backend",
+    "typecheck": "npm run typecheck --workspace=@dellivery/backend && npm run typecheck --workspace=@dellivery/frontend",
+    "lint": "eslint apps/frontend/src apps/frontend/tests apps/backend/src apps/backend/tests",
+    "test": "npm run test --workspace=@dellivery/backend && npm run test --workspace=@dellivery/frontend",
+    "eval": "npm run eval --workspace=@dellivery/backend",
+    "db:validate": "npm run db:validate --workspace=@dellivery/backend",
+    "db:generate": "npm run db:generate --workspace=@dellivery/backend",
+    "db:migrate:deploy": "npm run db:migrate:deploy --workspace=@dellivery/backend",
+    "db:seed": "npm run db:seed --workspace=@dellivery/backend"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@playwright/test": "^1.66.1",
+    "eslint": "^9.22.0",
+    "typescript-eslint": "^8.26.1"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

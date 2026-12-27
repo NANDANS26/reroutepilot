@@ -1,0 +1,890 @@
+// Dellivery NDR Rescue - Relational Database Schema (Phase 02)
+// PostgreSQL + Prisma ORM 6
+//
+// Design principles:
+// - Strict relational integrity with onDelete: Restrict to protect historical audit records.
+// - Explicit tenant/brand scoping (Brand + tenantKeyId) on operational entities.
+// - No API keys or secrets stored in database records.
+// - Customer PII isolated in Customer table; shipment delivery addresses stored per shipment.
+// - All persisted timestamps use UTC (TIMESTAMPTZ); delivery scheduling dates use IST calendar DATE.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum LanguageCode {
+  EN
+  HI
+  HINGLISH
+  TA
+}
+
+enum PaymentMode {
+  COD
+  PREPAID
+}
+
+enum ShipmentStatus {
+  ACTIVE
+  NDR_OPEN
+  REATTEMPT_SCHEDULED
+  ADDRESS_UPDATED
+  PREPAID_SWITCHED
+  DELIVERED
+  RTO_INITIATED
+  RTO_CONFIRMED
+  OPTED_OUT
+  HANDED_OVER
+}
+
+enum NdrReasonCode {
+  CUSTOMER_NOT_REACHABLE
+  ADDRESS_ISSUE
+  FUTURE_DELIVERY_REQUESTED
+  CUSTOMER_REFUSED
+  COD_NOT_READY
+  OTHER
+}
+
+enum NdrProcessingStatus {
+  PENDING
+  IN_PROGRESS
+  RESOLVED
+  HANDED_OVER
+  OPTED_OUT
+  IGNORED
+}
+
+enum ConversationChannel {
+  WEB_CHAT
+  WHATSAPP
+  EVAL
+}
+
+enum ConversationStatus {
+  OPEN
+  AWAITING_CUSTOMER
+  AWAITING_CONFIRMATION
+  HUMAN_TAKEOVER
+  RESOLVED
+  HANDED_OVER
+  OPTED_OUT
+  CLOSED
+}
+
+enum MessageSenderType {
+  CUSTOMER
+  AI_AGENT
+  HUMAN_OPERATOR
+  SYSTEM
+}
+
+enum MessageDeliveryStatus {
+  PENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  SUPPRESSED
+}
+
+enum DeliverySlot {
+  MORNING
+  AFTERNOON
+  EVENING
+}
+
+enum ResolutionOutcome {
+  REATTEMPT_SCHEDULED
+  ADDRESS_UPDATED
+  PREPAID_SWITCHED
+  RTO_CONFIRMED
+  CUSTOMER_REFUSED
+  OPTED_OUT
+  NO_REPLY_HANDOVER
+  HUMAN_HANDOVER
+  CLOSED_POLITELY
+  REDIRECTED
+  NO_PROMISE
+}
+
+enum ShipmentOperationType {
+  SCHEDULE_REATTEMPT
+  UPDATE_ADDRESS
+  SWITCH_PAYMENT_MODE
+  CONFIRM_RTO
+  OPT_OUT
+}
+
+enum OperationStatus {
+  PENDING
+  IN_PROGRESS
+  SUCCEEDED
+  FAILED
+  UNKNOWN
+}
+
+enum TimelineActorType {
+  SYSTEM
+  AI_AGENT
+  CUSTOMER
+  HUMAN_OPERATOR
+  TMS
+  WORKER
+}
+
+enum OptOutStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum JobType {
+  NDR_REMINDER
+  CONVERSATION_TIMEOUT
+  OPERATION_RECONCILE
+}
+
+enum JobStatus {
+  SCHEDULED
+  PROCESSING
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+enum HumanTakeoverStatus {
+  REQUESTED
+  ASSIGNED
+  IN_PROGRESS
+  ACTIVE
+  RELEASED
+  RESOLVED
+  CLOSED
+}
+
+enum EvaluationRunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum DataProvenance {
+  OBSERVED
+  INFERRED
+  SIMULATED
+}
+
+enum RecoveryOutcomeType {
+  CUSTOMER_ENGAGED
+  ACTION_ACCEPTED
+  REATTEMPT_SCHEDULED
+  DELIVERED
+  RTO
+  UNRESOLVED
+  UNKNOWN
+}
+
+enum OutcomeVerificationStatus {
+  VERIFIED
+  UNVERIFIED
+  CONFLICTING
+}
+
+enum RecoveryActionCode {
+  REQUEST_ADDRESS_CONFIRMATION
+  OFFER_REATTEMPT
+  OFFER_DELIVERY_SLOT
+  OFFER_REDIRECT
+  REQUEST_PREPAID_CONFIRMATION
+  HUMAN_REVIEW
+}
+
+enum RewardStatus {
+  PENDING
+  COMPUTED
+  NOT_APPLICABLE_SILENCE
+  CONFLICTING
+}
+
+enum SlotAvailabilityStatus {
+  AVAILABLE
+  FULL
+  CLOSED
+  SUNDAY_EXCLUDED
+  HOLIDAY_EXCLUDED
+  NEEDS_TMS_VALIDATION
+  UNKNOWN
+}
+
+// =============================================================================
+// BRAND / TENANT CONFIGURATION
+// =============================================================================
+
+model Brand {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(64)
+  name      String   @db.VarChar(160)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  configs           BrandConfig[]
+  configAudits      BrandConfigAudit[]
+  customers         Customer[]
+  shipments      Shipment[]
+  ndrEvents      NdrEvent[]
+  conversations  Conversation[]
+  optOuts        CustomerOptOut[]
+  operations      ShipmentOperation[]
+  timelineEvents  ShipmentTimeline[]
+  humanTakeovers  HumanTakeover[]
+  recoveryOutcomeEvents RecoveryOutcomeEvent[]
+  recoveryOutcomeStates RecoveryOutcomeState[]
+  outcomeIngestionErrors OutcomeIngestionError[]
+  recoveryDecisionLogs   RecoveryDecisionLog[]
+  recoveryRewardEvents   RecoveryRewardEvent[]
+  deliveryHolidays       DeliveryHoliday[]
+  deliverySlotCapacities DeliverySlotCapacity[]
+  deliverySlotBookings   DeliverySlotBooking[]
+
+  @@map("brands")
+}
+
+model BrandConfig {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  brandId            String                  @map("brand_id") @db.Uuid
+  version            Int
+  communicationTone  String                  @map("communication_tone") @db.VarChar(64)
+  supportedLanguages LanguageCode[]          @map("supported_languages")
+  allowedActions     ShipmentOperationType[] @map("allowed_actions")
+  maxReminders       Int                     @default(1) @map("max_reminders")
+  isActive           Boolean                 @default(true) @map("is_active")
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand  Brand              @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  audits BrandConfigAudit[]
+
+  @@unique([brandId, version])
+  @@index([brandId, isActive])
+  @@map("brand_configs")
+}
+
+model BrandConfigAudit {
+  id            String   @id @default(uuid()) @db.Uuid
+  brandId       String   @map("brand_id") @db.Uuid
+  brandConfigId String   @map("brand_config_id") @db.Uuid
+  version       Int
+  operatorId    String   @map("operator_id") @db.VarChar(128)
+  changedFields Json     @map("changed_fields")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  brand       Brand       @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  brandConfig BrandConfig @relation(fields: [brandConfigId], references: [id], onDelete: Restrict)
+
+  @@index([brandId, createdAt])
+  @@map("brand_config_audits")
+}
+
+// =============================================================================
+// CUSTOMER & SHIPMENT
+// =============================================================================
+
+model Customer {
+  id                  String        @id @default(uuid()) @db.Uuid
+  brandId             String        @map("brand_id") @db.Uuid
+  externalCustomerRef String?       @map("external_customer_ref") @db.VarChar(128)
+  displayName         String?       @map("display_name") @db.VarChar(160)
+  // Deterministic keyed HMAC-SHA256 digest of normalized phone (never plain SHA-256).
+  phoneHash           String        @map("phone_hash") @db.VarChar(128)
+  phoneLast4          String?       @map("phone_last4") @db.VarChar(4)
+  // Restricted PII column: never log or include verbatim in third-party LLM prompts.
+  // Field-level encryption is NOT yet implemented in Phase 02.
+  phone               String?       @db.VarChar(32)
+  preferredLanguage   LanguageCode? @map("preferred_language")
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand     Brand            @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipments Shipment[]
+  optOuts   CustomerOptOut[]
+
+  @@unique([id, brandId])
+  @@unique([brandId, phoneHash])
+  @@index([brandId, externalCustomerRef])
+  @@map("customers")
+}
+
+model Shipment {
+  id                 String         @id @default(uuid()) @db.Uuid
+  // Logical TMS tenant identifier (NOT the API key secret).
+  tenantKeyId        String         @map("tenant_key_id") @db.VarChar(128)
+  brandId            String         @map("brand_id") @db.Uuid
+  customerId         String         @map("customer_id") @db.Uuid
+  externalShipmentId String?        @map("external_shipment_id") @db.VarChar(128)
+  awb                String         @db.VarChar(64)
+  paymentMode        PaymentMode    @map("payment_mode")
+  codAmount          Decimal?       @map("cod_amount") @db.Decimal(12, 2)
+  status             ShipmentStatus @default(ACTIVE)
+  // Shipment-specific delivery address (kept distinct from Customer identity).
+  addressLine1       String         @map("address_line1")
+  addressLine2       String?        @map("address_line2")
+  landmark           String?
+  city               String         @db.VarChar(120)
+  state              String?        @db.VarChar(120)
+  pincode            String         @db.VarChar(10)
+  // Bounded snapshot of order line items (e.g., sku, name, qty).
+  itemsSummary       Json?          @map("items_summary")
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand          Brand               @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  customer       Customer            @relation(fields: [customerId, brandId], references: [id, brandId], onDelete: Restrict)
+  ndrEvents      NdrEvent[]
+  conversations  Conversation[]
+  operations     ShipmentOperation[]
+  timelineEvents ShipmentTimeline[]
+  recoveryOutcomeEvents RecoveryOutcomeEvent[]
+  recoveryOutcomeState  RecoveryOutcomeState?
+  recoveryDecisionLogs  RecoveryDecisionLog[]
+  deliverySlotBookings  DeliverySlotBooking[]
+
+  @@unique([id, brandId])
+  @@unique([id, brandId, tenantKeyId])
+  @@unique([tenantKeyId, awb])
+  @@index([brandId, status, updatedAt])
+  @@index([brandId, awb])
+  @@index([customerId])
+  @@index([pincode])
+  @@map("shipments")
+}
+
+// =============================================================================
+// NDR EVENTS
+// =============================================================================
+
+model NdrEvent {
+  id               String              @id @default(uuid()) @db.Uuid
+  tenantKeyId      String              @map("tenant_key_id") @db.VarChar(128)
+  brandId          String              @map("brand_id") @db.Uuid
+  shipmentId       String              @map("shipment_id") @db.Uuid
+  externalNdrId    String              @map("external_ndr_id") @db.VarChar(128)
+  reasonCode       NdrReasonCode       @map("reason_code")
+  rawReasonCode    String?             @map("raw_reason_code") @db.VarChar(128)
+  courierRemark    String?             @map("courier_remark")
+  attemptNo        Int                 @map("attempt_no")
+  attemptedAt      DateTime            @map("attempted_at") @db.Timestamptz(3)
+  processingStatus NdrProcessingStatus @default(PENDING) @map("processing_status")
+  sourceMetadata   Json?               @map("source_metadata")
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand          Brand               @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipment       Shipment            @relation(fields: [shipmentId, brandId, tenantKeyId], references: [id, brandId, tenantKeyId], onDelete: Restrict)
+  conversations  Conversation[]
+  operations     ShipmentOperation[]
+  timelineEvents ShipmentTimeline[]
+  recoveryOutcomeEvents RecoveryOutcomeEvent[]
+  recoveryDecisionLogs  RecoveryDecisionLog[]
+
+  @@unique([id, shipmentId, brandId])
+  @@unique([tenantKeyId, externalNdrId])
+  @@index([shipmentId, attemptNo])
+  @@index([brandId, processingStatus, attemptedAt])
+  @@index([processingStatus, createdAt])
+  @@map("ndr_events")
+}
+
+// =============================================================================
+// CONVERSATIONS, MESSAGES & STRUCTURED OUTCOMES
+// =============================================================================
+
+model Conversation {
+  id               String              @id @default(uuid()) @db.Uuid
+  brandId          String              @map("brand_id") @db.Uuid
+  shipmentId       String              @map("shipment_id") @db.Uuid
+  ndrEventId       String              @map("ndr_event_id") @db.Uuid
+  channel          ConversationChannel @default(WEB_CHAT)
+  status           ConversationStatus  @default(OPEN)
+  currentState     String              @default("NDR_RECEIVED") @map("current_state") @db.VarChar(64)
+  currentIntent    String?             @map("current_intent") @db.VarChar(64)
+  detectedLanguage LanguageCode?       @map("detected_language")
+  isAiPaused       Boolean             @default(false) @map("is_ai_paused")
+  reminderCount    Int                 @default(0) @map("reminder_count")
+  startedAt        DateTime            @default(now()) @map("started_at") @db.Timestamptz(3)
+  lastActivityAt   DateTime            @default(now()) @map("last_activity_at") @db.Timestamptz(3)
+  resolvedAt       DateTime?           @map("resolved_at") @db.Timestamptz(3)
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand          Brand               @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipment       Shipment            @relation(fields: [shipmentId, brandId], references: [id, brandId], onDelete: Restrict)
+  ndrEvent       NdrEvent            @relation(fields: [ndrEventId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+  messages       Message[]
+  state          ConversationState?
+  operations     ShipmentOperation[]
+  timelineEvents ShipmentTimeline[]
+  reminderJobs   ReminderJob[]
+  humanTakeovers HumanTakeover[]
+  recoveryOutcomeEvents RecoveryOutcomeEvent[]
+  recoveryDecisionLogs  RecoveryDecisionLog[]
+
+  @@unique([id, shipmentId, brandId])
+  @@index([ndrEventId, status])
+  @@index([shipmentId, createdAt])
+  @@index([brandId, status, lastActivityAt])
+  @@map("conversations")
+}
+
+model Message {
+  id                 String                @id @default(uuid()) @db.Uuid
+  conversationId     String                @map("conversation_id") @db.Uuid
+  sequenceNo         Int                   @map("sequence_no")
+  senderType         MessageSenderType     @map("sender_type")
+  content            String
+  language           LanguageCode?
+  deliveryStatus     MessageDeliveryStatus @default(SENT) @map("delivery_status")
+  providerMessageRef String?               @unique @map("provider_message_ref") @db.VarChar(128)
+  metadata           Json?
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId, sequenceNo])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model ConversationState {
+  id                    String             @id @default(uuid()) @db.Uuid
+  conversationId        String             @unique @map("conversation_id") @db.Uuid
+  outcome               ResolutionOutcome?
+  // IST calendar date requested by customer for reattempt scheduling.
+  requestedDateIst      DateTime?          @map("requested_date_ist") @db.Date
+  requestedSlot         DeliverySlot?      @map("requested_slot")
+  correctedAddressLine1 String?            @map("corrected_address_line1")
+  correctedLandmark     String?            @map("corrected_landmark")
+  correctedCity         String?            @map("corrected_city") @db.VarChar(120)
+  correctedPincode      String?            @map("corrected_pincode") @db.VarChar(10)
+  paymentPreference     PaymentMode?       @map("payment_preference")
+  isConfirmedByCustomer Boolean            @default(false) @map("is_confirmed_by_customer")
+  confirmedAt           DateTime?          @map("confirmed_at") @db.Timestamptz(3)
+  resolvedAt            DateTime?          @map("resolved_at") @db.Timestamptz(3)
+  createdAt             DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@index([outcome, resolvedAt])
+  @@map("conversation_states")
+}
+
+// =============================================================================
+// TMS WRITE-BACK OPERATIONS & AUDIT TIMELINE
+// =============================================================================
+
+model ShipmentOperation {
+  id               String                @id @default(uuid()) @db.Uuid
+  brandId          String                @map("brand_id") @db.Uuid
+  shipmentId       String                @map("shipment_id") @db.Uuid
+  ndrEventId       String?               @map("ndr_event_id") @db.Uuid
+  conversationId   String?               @map("conversation_id") @db.Uuid
+  operationType    ShipmentOperationType @map("operation_type")
+  status           OperationStatus       @default(PENDING)
+  idempotencyKey   String                @unique @map("idempotency_key") @db.VarChar(128)
+  requestReference String?               @map("request_reference") @db.VarChar(128)
+  requestMetadata  Json?                 @map("request_metadata")
+  responseMetadata Json?                 @map("response_metadata")
+  attemptCount     Int                   @default(0) @map("attempt_count")
+  lastErrorCode    String?               @map("last_error_code") @db.VarChar(64)
+  lastErrorMessage String?               @map("last_error_message")
+  startedAt        DateTime?             @map("started_at") @db.Timestamptz(3)
+  completedAt      DateTime?             @map("completed_at") @db.Timestamptz(3)
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand          Brand              @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipment       Shipment           @relation(fields: [shipmentId, brandId], references: [id, brandId], onDelete: Restrict)
+  ndrEvent       NdrEvent?          @relation(fields: [ndrEventId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+  conversation   Conversation?      @relation(fields: [conversationId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+  timelineEvents ShipmentTimeline[]
+
+  @@unique([id, shipmentId, brandId])
+  @@index([status, updatedAt])
+  @@index([shipmentId, operationType, createdAt])
+  @@index([conversationId])
+  @@map("shipment_operations")
+}
+
+model ShipmentTimeline {
+  id             String            @id @default(uuid()) @db.Uuid
+  brandId        String            @map("brand_id") @db.Uuid
+  shipmentId     String            @map("shipment_id") @db.Uuid
+  ndrEventId     String?           @map("ndr_event_id") @db.Uuid
+  conversationId String?           @map("conversation_id") @db.Uuid
+  operationId    String?           @map("operation_id") @db.Uuid
+  // Kept as string so new audit event types can be added without enum migrations.
+  eventType      String            @map("event_type") @db.VarChar(64)
+  description    String
+  actorType      TimelineActorType @map("actor_type")
+  actorId        String?           @map("actor_id") @db.VarChar(128)
+  metadata       Json?
+  occurredAt     DateTime          @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  brand        Brand              @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipment     Shipment           @relation(fields: [shipmentId, brandId], references: [id, brandId], onDelete: Restrict)
+  ndrEvent     NdrEvent?          @relation(fields: [ndrEventId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+  conversation Conversation?      @relation(fields: [conversationId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+  operation    ShipmentOperation? @relation(fields: [operationId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+
+  @@index([shipmentId, occurredAt])
+  @@index([brandId, eventType, occurredAt])
+  @@map("shipment_timeline")
+}
+
+// =============================================================================
+// SAFETY, REMINDERS & HUMAN TAKEOVER
+// =============================================================================
+
+model CustomerOptOut {
+  id         String       @id @default(uuid()) @db.Uuid
+  brandId    String       @map("brand_id") @db.Uuid
+  customerId String?      @map("customer_id") @db.Uuid
+  phoneHash  String       @map("phone_hash") @db.VarChar(128)
+  status     OptOutStatus @default(ACTIVE)
+  source     String       @db.VarChar(64)
+  optedOutAt DateTime     @default(now()) @map("opted_out_at") @db.Timestamptz(3)
+  revokedAt  DateTime?    @map("revoked_at") @db.Timestamptz(3)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand    Brand     @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  customer Customer? @relation(fields: [customerId, brandId], references: [id, brandId], onDelete: Restrict)
+
+  @@unique([brandId, phoneHash])
+  @@index([phoneHash, status])
+  @@map("customer_opt_outs")
+}
+
+model ReminderJob {
+  id                 String    @id @default(uuid()) @db.Uuid
+  conversationId     String    @map("conversation_id") @db.Uuid
+  jobType            JobType   @map("job_type")
+  // Deterministic key (e.g. "reminder:<conversationId>") prevents duplicate reminders.
+  dedupeKey          String    @unique @map("dedupe_key") @db.VarChar(128)
+  status             JobStatus @default(SCHEDULED)
+  scheduledFor       DateTime  @map("scheduled_for") @db.Timestamptz(3)
+  attemptCount       Int       @default(0) @map("attempt_count")
+  maxAttempts        Int       @default(3) @map("max_attempts")
+  claimToken         String?   @map("claim_token") @db.VarChar(128)
+  leaseExpiresAt     DateTime? @map("lease_expires_at") @db.Timestamptz(3)
+  lastErrorCode      String?   @map("last_error_code") @db.VarChar(64)
+  providerMessageRef String?   @map("provider_message_ref") @db.VarChar(128)
+  executedAt         DateTime? @map("executed_at") @db.Timestamptz(3)
+  cancellationReason String?   @map("cancellation_reason")
+  metadata           Json?
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@index([status, scheduledFor])
+  @@index([status, leaseExpiresAt])
+  @@index([conversationId, jobType])
+  @@map("reminder_jobs")
+}
+
+model HumanTakeover {
+  id              String              @id @default(uuid()) @db.Uuid
+  brandId         String              @map("brand_id") @db.Uuid
+  shipmentId      String              @map("shipment_id") @db.Uuid
+  conversationId  String              @map("conversation_id") @db.Uuid
+  operatorRef     String?             @map("operator_ref") @db.VarChar(128)
+  reason          String
+  status          HumanTakeoverStatus @default(REQUESTED)
+  resolutionNotes String?             @map("resolution_notes")
+  startedAt       DateTime            @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt         DateTime?           @map("ended_at") @db.Timestamptz(3)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand        Brand        @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  conversation Conversation @relation(fields: [conversationId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+
+  @@index([brandId, status, startedAt])
+  @@index([conversationId, status])
+  @@index([operatorRef, status])
+  @@map("human_takeovers")
+}
+
+// =============================================================================
+// EVALUATION HARNESS
+// =============================================================================
+
+model EvaluationRun {
+  id             String              @id @default(uuid()) @db.Uuid
+  name           String              @db.VarChar(160)
+  datasetVersion String              @map("dataset_version") @db.VarChar(64)
+  modelName      String?             @map("model_name") @db.VarChar(128)
+  status         EvaluationRunStatus @default(PENDING)
+  totalCases     Int                 @default(0) @map("total_cases")
+  passedCases    Int                 @default(0) @map("passed_cases")
+  failedCases    Int                 @default(0) @map("failed_cases")
+  metrics        Json?
+  startedAt      DateTime            @default(now()) @map("started_at") @db.Timestamptz(3)
+  completedAt    DateTime?           @map("completed_at") @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  results EvaluationResult[]
+
+  @@index([startedAt])
+  @@map("evaluation_runs")
+}
+
+model EvaluationResult {
+  id               String        @id @default(uuid()) @db.Uuid
+  runId            String        @map("run_id") @db.Uuid
+  externalCaseId   String        @map("external_case_id") @db.VarChar(64)
+  reasonCode       NdrReasonCode @map("reason_code")
+  expectedLanguage LanguageCode  @map("expected_language")
+  detectedLanguage LanguageCode? @map("detected_language")
+  expectedOutcome  String        @map("expected_outcome") @db.VarChar(64)
+  actualOutcome    String?       @map("actual_outcome") @db.VarChar(64)
+  outcomeCorrect   Boolean       @map("outcome_correct")
+  languageCorrect  Boolean       @map("language_correct")
+  actionCorrect    Boolean       @map("action_correct")
+  safetyPassed     Boolean       @map("safety_passed")
+  extractedFields  Json?         @map("extracted_fields")
+  failureReason    String?       @map("failure_reason")
+  executedAt       DateTime      @default(now()) @map("executed_at") @db.Timestamptz(3)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  run EvaluationRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@unique([runId, externalCaseId])
+  @@index([runId, outcomeCorrect])
+  @@index([runId, reasonCode])
+  @@map("evaluation_results")
+}
+
+// =============================================================================
+// PHASE 4 — RECOVERY OUTCOME DATA ARCHITECTURE
+// =============================================================================
+
+model RecoveryOutcomeEvent {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  brandId            String                    @map("brand_id") @db.Uuid
+  shipmentId         String                    @map("shipment_id") @db.Uuid
+  ndrEventId         String?                   @map("ndr_event_id") @db.Uuid
+  conversationId     String?                   @map("conversation_id") @db.Uuid
+  idempotencyKey     String                    @unique @map("idempotency_key") @db.VarChar(128)
+  outcomeType        RecoveryOutcomeType       @map("outcome_type")
+  verificationStatus OutcomeVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  provenance         DataProvenance            @default(OBSERVED)
+  sourceSystem       String                    @map("source_system") @db.VarChar(64)
+  sourceEventRef     String?                   @map("source_event_ref") @db.VarChar(128)
+  actionAttempted    RecoveryActionCode?       @map("action_attempted")
+  actionTimestamp    DateTime?                 @map("action_timestamp") @db.Timestamptz(3)
+  occurredAt         DateTime                  @map("occurred_at") @db.Timestamptz(3)
+  isConflicting      Boolean                   @default(false) @map("is_conflicting")
+  conflictReason     String?                   @map("conflict_reason")
+  metadata           Json?
+  ingestedAt         DateTime                  @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  brand        Brand         @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipment     Shipment      @relation(fields: [shipmentId, brandId], references: [id, brandId], onDelete: Restrict)
+  ndrEvent     NdrEvent?     @relation(fields: [ndrEventId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+  conversation Conversation? @relation(fields: [conversationId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+
+  @@index([brandId, shipmentId, occurredAt])
+  @@index([outcomeType, verificationStatus, provenance])
+  @@map("recovery_outcome_events")
+}
+
+model RecoveryOutcomeState {
+  id                  String                    @id @default(uuid()) @db.Uuid
+  brandId             String                    @map("brand_id") @db.Uuid
+  shipmentId          String                    @unique @map("shipment_id") @db.Uuid
+  customerEngaged     Boolean                   @default(false) @map("customer_engaged")
+  actionAccepted      Boolean                   @default(false) @map("action_accepted")
+  reattemptScheduled  Boolean                   @default(false) @map("reattempt_scheduled")
+  deliveredConfirmed  Boolean                   @default(false) @map("delivered_confirmed")
+  rtoConfirmed        Boolean                   @default(false) @map("rto_confirmed")
+  currentOutcome      RecoveryOutcomeType       @default(UNKNOWN) @map("current_outcome")
+  verificationStatus  OutcomeVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  provenance          DataProvenance            @default(OBSERVED)
+  hasConflict         Boolean                   @default(false) @map("has_conflict")
+  lastActionAttempted RecoveryActionCode?       @map("last_action_attempted")
+  lastActionAt        DateTime?                 @map("last_action_at") @db.Timestamptz(3)
+  resolvedAt          DateTime?                 @map("resolved_at") @db.Timestamptz(3)
+  updatedAt           DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand    Brand    @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipment Shipment @relation(fields: [shipmentId, brandId], references: [id, brandId], onDelete: Restrict)
+
+  @@unique([shipmentId, brandId])
+  @@index([brandId, currentOutcome, verificationStatus])
+  @@map("recovery_outcome_states")
+}
+
+model OutcomeIngestionError {
+  id             String   @id @default(uuid()) @db.Uuid
+  brandId        String?  @map("brand_id") @db.Uuid
+  sourceSystem   String   @map("source_system") @db.VarChar(64)
+  idempotencyKey String?  @map("idempotency_key") @db.VarChar(128)
+  errorCode      String   @map("error_code") @db.VarChar(64)
+  errorMessage   String   @map("error_message")
+  payloadSummary Json?    @map("payload_summary")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  brand Brand? @relation(fields: [brandId], references: [id], onDelete: Restrict)
+
+  @@index([sourceSystem, createdAt])
+  @@map("outcome_ingestion_errors")
+}
+
+// =============================================================================
+// PHASE 5 — RECOVERY DECISION INTELLIGENCE & SHADOW LOGGING
+// =============================================================================
+
+model RecoveryDecisionLog {
+  id                       String              @id @default(uuid()) @db.Uuid
+  brandId                  String              @map("brand_id") @db.Uuid
+  shipmentId               String              @map("shipment_id") @db.Uuid
+  ndrEventId               String?             @map("ndr_event_id") @db.Uuid
+  conversationId           String?             @map("conversation_id") @db.Uuid
+  contextVersion           String              @map("context_version") @db.VarChar(32)
+  contextSnapshot          Json                @map("context_snapshot")
+  eligibleActions          Json                @map("eligible_actions")
+  policyExclusions         Json                @map("policy_exclusions")
+  authoritativeAction      RecoveryActionCode  @map("authoritative_action")
+  executedAction           RecoveryActionCode? @map("executed_action")
+  executedAt               DateTime?           @map("executed_at") @db.Timestamptz(3)
+  executionStatus          String?             @map("execution_status") @db.VarChar(32)
+  humanOverridden          Boolean             @default(false) @map("human_overridden")
+  overrideReason           String?             @map("override_reason") @db.VarChar(160)
+  shadowRecommendedAction  RecoveryActionCode? @map("shadow_recommended_action")
+  shadowActionEligible     Boolean?            @map("shadow_action_eligible")
+  shadowReadinessStatus    String              @map("shadow_readiness_status") @db.VarChar(32)
+  selectionProbability     Float?              @map("selection_probability")
+  selectionReason          String              @map("selection_reason") @db.VarChar(128)
+  modelVersion             String              @map("model_version") @db.VarChar(64)
+  policyVersion            String              @map("policy_version") @db.VarChar(32)
+  provenance               DataProvenance      @default(OBSERVED)
+  decidedAt                DateTime            @default(now()) @map("decided_at") @db.Timestamptz(3)
+
+  brand        Brand                 @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipment     Shipment              @relation(fields: [shipmentId, brandId], references: [id, brandId], onDelete: Restrict)
+  ndrEvent     NdrEvent?             @relation(fields: [ndrEventId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+  conversation Conversation?         @relation(fields: [conversationId, shipmentId, brandId], references: [id, shipmentId, brandId], onDelete: Restrict)
+  rewardEvents RecoveryRewardEvent[]
+
+  @@unique([id, brandId])
+  @@index([brandId, decidedAt])
+  @@index([shipmentId, decidedAt])
+  @@map("recovery_decision_logs")
+}
+
+model RecoveryRewardEvent {
+  id                  String        @id @default(uuid()) @db.Uuid
+  brandId             String        @map("brand_id") @db.Uuid
+  decisionId          String        @map("decision_id") @db.Uuid
+  outcomeEventId      String?       @map("outcome_event_id") @db.Uuid
+  rewardVersion       String        @map("reward_version") @db.VarChar(32)
+  rewardStatus        RewardStatus  @default(PENDING) @map("reward_status")
+  customerResponse    String?       @map("customer_response") @db.VarChar(64)
+  verifiedOutcome     RecoveryOutcomeType? @map("verified_outcome")
+  deliveryReward      Float         @default(0) @map("delivery_reward")
+  engagementReward    Float         @default(0) @map("engagement_reward")
+  acceptanceReward    Float         @default(0) @map("acceptance_reward")
+  avoidedRtoReward    Float         @default(0) @map("avoided_rto_reward")
+  operationalCost     Float         @default(0) @map("operational_cost")
+  policyPenalty       Float         @default(0) @map("policy_penalty")
+  totalReward         Float         @default(0) @map("total_reward")
+  provenance          DataProvenance @default(OBSERVED)
+  recordedAt          DateTime      @default(now()) @map("recorded_at") @db.Timestamptz(3)
+
+  brand    Brand               @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  decision RecoveryDecisionLog @relation(fields: [decisionId, brandId], references: [id, brandId], onDelete: Restrict)
+
+  @@unique([decisionId, rewardVersion])
+  @@index([brandId, rewardStatus, recordedAt])
+  @@index([decisionId])
+  @@map("recovery_reward_events")
+}
+
+// =============================================================================
+// PHASE 6 — INTELLIGENT DELIVERY SCHEDULING
+// =============================================================================
+
+model DeliveryHoliday {
+  id          String         @id @default(uuid()) @db.Uuid
+  brandId     String?        @map("brand_id") @db.Uuid
+  pincode     String?        @db.VarChar(10)
+  holidayDate DateTime       @map("holiday_date") @db.Date
+  reason      String         @db.VarChar(160)
+  provenance  DataProvenance @default(OBSERVED)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  brand Brand? @relation(fields: [brandId], references: [id], onDelete: Restrict)
+
+  @@index([holidayDate, pincode])
+  @@map("delivery_holidays")
+}
+
+model DeliverySlotCapacity {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  brandId            String                 @map("brand_id") @db.Uuid
+  pincode            String                 @db.VarChar(10)
+  serviceDateIst     DateTime               @map("service_date_ist") @db.Date
+  slot               DeliverySlot
+  courierRef         String?                @map("courier_ref") @db.VarChar(64)
+  totalCapacity      Int?                   @map("total_capacity")
+  assignedCount      Int                    @default(0) @map("assigned_count")
+  availabilityStatus SlotAvailabilityStatus @default(NEEDS_TMS_VALIDATION) @map("availability_status")
+  sourceSystem       String                 @map("source_system") @db.VarChar(64)
+  isVerified         Boolean                @default(false) @map("is_verified")
+  provenance         DataProvenance         @default(OBSERVED)
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand Brand @relation(fields: [brandId], references: [id], onDelete: Restrict)
+
+  @@unique([brandId, pincode, serviceDateIst, slot])
+  @@index([pincode, serviceDateIst, slot])
+  @@map("delivery_slot_capacities")
+}
+
+model DeliverySlotBooking {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  brandId            String                 @map("brand_id") @db.Uuid
+  shipmentId         String                 @map("shipment_id") @db.Uuid
+  pincode            String                 @db.VarChar(10)
+  serviceDateIst     DateTime               @map("service_date_ist") @db.Date
+  slot               DeliverySlot
+  idempotencyKey     String                 @unique @map("idempotency_key") @db.VarChar(128)
+  customerConfirmed  Boolean                @default(false) @map("customer_confirmed")
+  tmsValidated       Boolean                @default(false) @map("tms_validated")
+  bookingStatus      String                 @default("PROPOSED") @map("booking_status") @db.VarChar(32)
+  slotOutcome        RecoveryOutcomeType?   @map("slot_outcome")
+  provenance         DataProvenance         @default(OBSERVED)
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand    Brand    @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  shipment Shipment @relation(fields: [shipmentId, brandId], references: [id, brandId], onDelete: Restrict)
+
+  @@index([shipmentId, serviceDateIst, slot])
+  @@index([brandId, bookingStatus])
+  @@map("delivery_slot_bookings")
+}

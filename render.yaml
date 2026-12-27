@@ -1,0 +1,68 @@
+services:
+  - type: web
+    name: reroutepilot-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "5000"
+      - key: LOG_LEVEL
+        value: info
+      - key: DEMO_MODE_ENABLED
+        value: "false"
+      - key: WORKER_ENABLED
+        value: "false"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: TMS_BASE_URL
+        value: https://d2fx6o52qv8n2b.cloudfront.net
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: PHONE_HASH_SECRET
+        sync: false
+      - key: CHAT_TOKEN_SECRET
+        sync: false
+      - key: INTERNAL_API_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TMS_API_KEY
+        sync: false
+
+  # Note: Render background workers require a paid plan; free-tier deployments do not include always-on workers.
+  - type: worker
+    name: reroutepilot-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node apps/backend/dist/worker.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: DEMO_MODE_ENABLED
+        value: "false"
+      - key: WORKER_POLL_INTERVAL_MS
+        value: "5000"
+      - key: WORKER_CONCURRENCY
+        value: "2"
+      - key: JOB_LEASE_DURATION_MS
+        value: "30000"
+      - key: DATABASE_URL
+        sync: false
+      - key: PHONE_HASH_SECRET
+        sync: false
+      - key: CHAT_TOKEN_SECRET
+        sync: false
+      - key: INTERNAL_API_TOKEN
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
