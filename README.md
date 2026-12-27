@@ -66,7 +66,7 @@ ReRoutePilot connects five layers into one auditable recovery pipeline:
 ### Operations Console (`/ops/*`)
 | Operations Overview (`/ops`) | AI Intelligence (`/ops/intelligence`) |
 | :---: | :---: |
-| ![Operations Overview](docs/assets/screenshots/final-acceptance/05-ops-overview-desktop.png) | ![AI Intelligence](docs/assets/screenshots/final-acceptance/11-ops-intelligence-desktop.png) |
+| ![Operations Overview](docs/assets/screenshots/final-acceptance/05-ops-overview-desktop.png) |
 
 | Analytics (`/ops/analytics`) | Testing Lab (`/ops/testing`) |
 | :---: | :---: |
