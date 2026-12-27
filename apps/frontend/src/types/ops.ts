@@ -628,3 +628,18 @@ export interface BanditSimulationStepResult {
   persisted: boolean;
   state: BanditSimulationState;
 }
+
+export interface OpsNdrSyncStatus {
+  state: "IDLE" | "RUNNING" | "COMPLETED" | "PARTIAL" | "FAILED";
+  tmsConfigured: boolean;
+  lastSuccessfulSyncAt: string | null;
+  lastAttemptedSyncAt: string | null;
+  pagesFetched: number;
+  recordsFetched: number;
+  recordsCreated: number;
+  recordsUpdated: number;
+  recordsUnchanged: number;
+  duplicatesSkipped: number;
+  failedRecords: number;
+  lastError: string | null;
+}

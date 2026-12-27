@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useOpsAuth } from "../../app/OpsAuthContext";
 import { ApiClientError } from "../../services/api";
 import {
+  Button,
   EmptyState,
   ErrorState,
   LoadingState,
@@ -9,8 +10,16 @@ import {
   StatusBadge,
   formatFriendlyLabel,
 } from "../../components/ui";
-import { fetchOpsShipments } from "../../services/opsApi";
-import type { OpsShipmentListItem, PaginatedResponse } from "../../types/ops";
+import {
+  fetchOpsNdrSyncStatus,
+  fetchOpsShipments,
+  triggerOpsNdrSync,
+} from "../../services/opsApi";
+import type {
+  OpsNdrSyncStatus,
+  OpsShipmentListItem,
+  PaginatedResponse,
+} from "../../types/ops";
 
 const REASON_OPTIONS = [
   { value: "", label: "All reasons" },
@@ -40,6 +49,9 @@ export function OpsNdrQueuePage({ onNavigate }: { onNavigate: (path: string) => 
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<PaginatedResponse<OpsShipmentListItem> | null>(null);
+  const [syncStatus, setSyncStatus] = useState<OpsNdrSyncStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
@@ -50,18 +62,24 @@ export function OpsNdrQueuePage({ onNavigate }: { onNavigate: (path: string) => 
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchOpsShipments(auth.token, {
-        brandId: selectedBrandId || undefined,
-        search: search.trim() || undefined,
-        reasonCode: reasonCode || undefined,
-        shipmentStatus: shipmentStatus || undefined,
-        page,
-        pageSize: 15,
-        sortBy: "updatedAt",
-        sortOrder,
-      });
+      const [res, syncRes] = await Promise.all([
+        fetchOpsShipments(auth.token, {
+          brandId: selectedBrandId || undefined,
+          search: search.trim() || undefined,
+          reasonCode: reasonCode || undefined,
+          shipmentStatus: shipmentStatus || undefined,
+          page,
+          pageSize: 15,
+          sortBy: "updatedAt",
+          sortOrder,
+        }),
+        fetchOpsNdrSyncStatus(auth.token).catch(() => null),
+      ]);
       if (seq !== requestSeqRef.current) return;
       setData(res);
+      if (syncRes?.syncStatus) {
+        setSyncStatus(syncRes.syncStatus);
+      }
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       if (err instanceof ApiClientError && err.statusCode === 401) {
@@ -79,6 +97,30 @@ export function OpsNdrQueuePage({ onNavigate }: { onNavigate: (path: string) => 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleSyncFromTms = async () => {
+    if (!auth) return;
+    setSyncing(true);
+    setSyncMessage(null);
+    try {
+      const res = await triggerOpsNdrSync(auth.token, {
+        status: "open",
+        maxPages: 4,
+        perPage: 50,
+      });
+      setSyncStatus(res.syncStatus);
+      if (res.result) {
+        setSyncMessage(
+          `Synced ${res.result.totalFetched} NDRs (${res.result.created} new, ${res.result.updated} updated).`
+        );
+      }
+      await load();
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : "TMS sync failed.");
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -133,6 +175,19 @@ export function OpsNdrQueuePage({ onNavigate }: { onNavigate: (path: string) => 
           <option value="desc">Newest NDR first</option>
           <option value="asc">Oldest NDR first</option>
         </select>
+        {syncStatus && (
+          <div className="ml-auto flex items-center gap-2">
+            {syncMessage && <span className="text-blue-700">{syncMessage}</span>}
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!syncStatus.tmsConfigured || syncing || syncStatus.state === "RUNNING"}
+              onClick={() => void handleSyncFromTms()}
+            >
+              {syncing ? "Syncing TMS..." : "Sync TMS"}
+            </Button>
+          </div>
+        )}
       </div>
 
       {error && <ErrorState message={error} onRetry={() => void load()} />}
@@ -142,7 +197,23 @@ export function OpsNdrQueuePage({ onNavigate }: { onNavigate: (path: string) => 
       ) : !data?.items || data.items.length === 0 ? (
         <EmptyState
           title="No NDR events match your filters"
-          description="Adjust your search query, reason filter, or brand selection."
+          description={
+            syncStatus?.tmsConfigured
+              ? "Adjust your filters or sync live NDR records from the hosted TMS."
+              : "Adjust your search query, reason filter, or brand selection."
+          }
+          action={
+            syncStatus?.tmsConfigured ? (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={syncing}
+                onClick={() => void handleSyncFromTms()}
+              >
+                {syncing ? "Syncing..." : "Sync from TMS"}
+              </Button>
+            ) : undefined
+          }
         />
       ) : (
         <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">

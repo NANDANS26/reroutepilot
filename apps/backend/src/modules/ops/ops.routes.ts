@@ -25,6 +25,7 @@ import type {
   TmsOutcomeCollectorService,
 } from "../intelligence";
 import type { MlClient } from "../ml";
+import type { NdrSyncResult, NdrSyncStateSummary } from "../ndr";
 import {
   issueOpsSessionToken,
   resolveAuthorizedBrandScope,
@@ -51,6 +52,20 @@ export interface OpsRoutesDeps {
   opsSessionTtlSeconds?: number;
   nodeEnv?: string;
   rateLimitPerMinute?: number;
+  ndrSync?: {
+    getStatus: () => NdrSyncStateSummary;
+    sync: (opts: {
+      statusFilter?: "open" | "closed";
+      startPage?: number;
+      maxPages?: number;
+      perPage?: number;
+      correlationId?: string;
+    }) => Promise<{
+      syncStatus: NdrSyncStateSummary;
+      result?: NdrSyncResult;
+      nextPage?: number | null;
+    }>;
+  };
   intelligence?: {
     outcomeService?: RecoveryOutcomeService;
     schedulingService?: SchedulingService;
@@ -1145,6 +1160,83 @@ export function createOpsRouter(deps: OpsRoutesDeps): Router {
       }
     );
   }
+
+  const ndrSyncBodySchema = z.object({
+    status: z.enum(["open", "closed"]).optional(),
+    startPage: z.number().int().min(1).max(500).optional(),
+    maxPages: z.number().int().min(1).max(10).optional(),
+    perPage: z.number().int().min(1).max(50).optional(),
+  });
+
+  router.get(
+    "/ndr/sync/status",
+    requireOpsAuth,
+    (req: AuthenticatedOpsRequest, res: Response, next: NextFunction) => {
+      try {
+        const syncStatus: NdrSyncStateSummary = deps.ndrSync
+          ? deps.ndrSync.getStatus()
+          : {
+              state: "IDLE",
+              tmsConfigured: false,
+              lastSuccessfulSyncAt: null,
+              lastAttemptedSyncAt: null,
+              pagesFetched: 0,
+              recordsFetched: 0,
+              recordsCreated: 0,
+              recordsUpdated: 0,
+              recordsUnchanged: 0,
+              duplicatesSkipped: 0,
+              failedRecords: 0,
+              lastError: null,
+            };
+        sendSuccess(res, { syncStatus }, 200, req.requestId);
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  router.post(
+    "/ndr/sync",
+    requireOpsAuth,
+    async (req: AuthenticatedOpsRequest, res: Response, next: NextFunction) => {
+      try {
+        if (!req.opsAuth!.allowedBrandIds.includes("*")) {
+          throw new AppError(
+            "Manual TMS NDR sync requires global operator brand scope.",
+            403,
+            "FORBIDDEN"
+          );
+        }
+        if (!deps.ndrSync || !deps.ndrSync.getStatus().tmsConfigured) {
+          throw new AppError(
+            "TMS NDR sync is unavailable because TMS_API_KEY, TMS_BASE_URL, or database persistence is not configured.",
+            503,
+            "TMS_NOT_CONFIGURED"
+          );
+        }
+        const parsed = ndrSyncBodySchema.safeParse(req.body ?? {});
+        if (!parsed.success) {
+          throw new AppError(
+            parsed.error.issues[0]?.message ?? "Invalid NDR sync request",
+            400,
+            "VALIDATION_ERROR"
+          );
+        }
+
+        const outcome = await deps.ndrSync.sync({
+          statusFilter: parsed.data.status,
+          startPage: parsed.data.startPage,
+          maxPages: parsed.data.maxPages,
+          perPage: parsed.data.perPage,
+          correlationId: req.requestId,
+        });
+        sendSuccess(res, outcome, 200, req.requestId);
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
 
   return router;
 }

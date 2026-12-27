@@ -10,7 +10,7 @@ import {
   InMemoryEvalRepository,
   PrismaEvalRepository,
 } from "./modules/eval";
-import { normalizeTmsNdrRecord, PrismaNdrSyncRepository } from "./modules/ndr";
+import { NdrSyncService, normalizeTmsNdrRecord, PrismaNdrSyncRepository } from "./modules/ndr";
 import {
   BackgroundJobWorker,
   PrismaJobRepository,
@@ -95,6 +95,8 @@ let outcomeService = new RecoveryOutcomeService(new InMemoryOutcomePersistenceAd
 let shadowService = new DecisionShadowService(new InMemoryDecisionLogSink(), mlClient);
 let collectorService: TmsOutcomeCollectorService | undefined;
 let historicalImporter: HistoricalOutcomeImporter | undefined;
+let ndrSyncService: NdrSyncService | undefined;
+let ndrPhoneHashSecret: string | undefined;
 
 const tmsClient = env.TMS_BASE_URL
   ? new TmsClient({
@@ -157,6 +159,8 @@ if (env.DATABASE_URL) {
     const phoneHashSecret =
       env.PHONE_HASH_SECRET ??
       (env.NODE_ENV !== "production" ? "dev-local-phone-hash-secret" : undefined);
+    ndrSyncService = new NdrSyncService(tmsClient, ndrSyncRepo);
+    ndrPhoneHashSecret = phoneHashSecret;
 
     evalConversation = {
       enabled: env.EVAL_ENDPOINTS_ENABLED,
@@ -296,6 +300,40 @@ const app = createApp({
     opsAccessCode: effectiveOpsAccessCode,
     opsSessionTtlSeconds: env.OPS_SESSION_TTL_SECONDS,
     nodeEnv: env.NODE_ENV,
+    ndrSync: ndrSyncService
+      ? {
+          getStatus: () =>
+            ndrSyncService!.getSyncStatus(
+              Boolean(tmsClient && env.TMS_API_KEY && ndrPhoneHashSecret)
+            ),
+          sync: async (opts) => {
+            if (!env.TMS_API_KEY || !ndrPhoneHashSecret) {
+              return { syncStatus: ndrSyncService!.getSyncStatus(false), nextPage: null };
+            }
+            const startPage = opts.startPage ?? 1;
+            const maxPages = Math.min(opts.maxPages ?? 4, 10);
+            const perPage = Math.min(opts.perPage ?? 50, 50);
+            const result = await ndrSyncService!.syncAllBrandsFromTms({
+              tenantKeyId: "default",
+              credentials: { tenantKeyId: "default", apiKey: env.TMS_API_KEY! },
+              phoneHashSecret: ndrPhoneHashSecret!,
+              statusFilter: opts.statusFilter ?? "open",
+              startPage,
+              maxPages,
+              perPage,
+              correlationId: opts.correlationId,
+            });
+            const nextPage = result.paginationCompleted
+              ? null
+              : startPage + result.pagesFetched;
+            return {
+              syncStatus: ndrSyncService!.getSyncStatus(true),
+              result,
+              nextPage,
+            };
+          },
+        }
+      : undefined,
     intelligence: {
       schedulingService: new SchedulingService(mlClient),
       operatorIntelligenceService: new OperatorIntelligenceService(
@@ -365,6 +403,28 @@ const server: Server = app.listen(env.PORT, () => {
     "Backend server listening"
   );
   worker?.start();
+  if (env.DATABASE_URL && ndrSyncService && env.TMS_API_KEY && ndrPhoneHashSecret) {
+    void (async () => {
+      try {
+        const existingNdrs = await getPrismaClient().ndrEvent.count();
+        if (existingNdrs === 0 && !ndrSyncService!.isSyncRunning()) {
+          logger.info("No NDR events in database; starting initial bounded TMS NDR sync");
+          await ndrSyncService!.syncAllBrandsFromTms({
+            tenantKeyId: "default",
+            credentials: { tenantKeyId: "default", apiKey: env.TMS_API_KEY! },
+            phoneHashSecret: ndrPhoneHashSecret!,
+            statusFilter: "open",
+            startPage: 1,
+            maxPages: 4,
+            perPage: 50,
+            correlationId: "startup-initial-sync",
+          });
+        }
+      } catch (err) {
+        logger.warn({ err }, "Initial startup TMS NDR sync failed");
+      }
+    })();
+  }
 });
 
 let isShuttingDown = false;

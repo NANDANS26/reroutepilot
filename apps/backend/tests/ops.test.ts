@@ -1366,4 +1366,153 @@ describe("Phase 10: Operations Console Backend API & Authorization", () => {
     expect(analytics.physicallyDelivered).toBe(1);
     expect(analytics.verifiedDeliveryRatePercent).toBe(50);
   });
+
+  it("enforces auth, brand scope, and configuration on /api/ops/ndr/sync endpoints", async () => {
+    const store = new InMemoryOpsStore();
+    const opsService = new OpsService(store, new HumanTakeoverService(store));
+
+    const unconfiguredApp = createApp({
+      ops: {
+        opsService,
+        opsAuthSecret: TEST_OPS_SECRET,
+        nodeEnv: "development",
+        operatorDirectory: [
+          {
+            operatorId: "op_global",
+            displayName: "Global Operator",
+            allowedBrandIds: ["*"],
+            devAccessCode: "global-dev-123",
+          },
+          {
+            operatorId: "op_restricted",
+            displayName: "Restricted Operator",
+            allowedBrandIds: ["brand_a"],
+            devAccessCode: "restricted-dev-123",
+          },
+        ],
+      },
+    });
+
+    // Unauthenticated rejected
+    const unauth = await request(unconfiguredApp).get("/api/ops/ndr/sync/status");
+    expect(unauth.status).toBe(401);
+
+    const globalLogin = await request(unconfiguredApp)
+      .post("/api/ops/auth/login")
+      .send({ operatorId: "op_global", accessCode: "global-dev-123" });
+    const globalToken = globalLogin.body.data.token as string;
+
+    const restrictedLogin = await request(unconfiguredApp)
+      .post("/api/ops/auth/login")
+      .send({ operatorId: "op_restricted", accessCode: "restricted-dev-123" });
+    const restrictedToken = restrictedLogin.body.data.token as string;
+
+    // Status works even when TMS is unconfigured
+    const statusRes = await request(unconfiguredApp)
+      .get("/api/ops/ndr/sync/status")
+      .set("Authorization", `Bearer ${globalToken}`);
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.data.syncStatus.tmsConfigured).toBe(false);
+
+    // Restricted brand operator cannot trigger global TMS sync
+    const forbiddenSync = await request(unconfiguredApp)
+      .post("/api/ops/ndr/sync")
+      .set("Authorization", `Bearer ${restrictedToken}`)
+      .send({});
+    expect(forbiddenSync.status).toBe(403);
+
+    // Global operator gets 503 TMS_NOT_CONFIGURED when TMS is not configured
+    const unconfiguredSync = await request(unconfiguredApp)
+      .post("/api/ops/ndr/sync")
+      .set("Authorization", `Bearer ${globalToken}`)
+      .send({});
+    expect(unconfiguredSync.status).toBe(503);
+    expect(unconfiguredSync.body.error.code).toBe("TMS_NOT_CONFIGURED");
+
+    // Configured app executes sync and returns syncStatus + result
+    const configuredApp = createApp({
+      ops: {
+        opsService,
+        opsAuthSecret: TEST_OPS_SECRET,
+        nodeEnv: "development",
+        operatorDirectory: [
+          {
+            operatorId: "op_global",
+            displayName: "Global Operator",
+            allowedBrandIds: ["*"],
+            devAccessCode: "global-dev-123",
+          },
+        ],
+        ndrSync: {
+          getStatus: () => ({
+            state: "COMPLETED",
+            tmsConfigured: true,
+            lastSuccessfulSyncAt: "2026-12-27T10:00:05.000Z",
+            lastAttemptedSyncAt: "2026-12-27T10:00:00.000Z",
+            pagesFetched: 1,
+            recordsFetched: 50,
+            recordsCreated: 50,
+            recordsUpdated: 0,
+            recordsUnchanged: 0,
+            duplicatesSkipped: 0,
+            failedRecords: 0,
+            lastError: null,
+          }),
+          sync: async () => ({
+            syncStatus: {
+              state: "COMPLETED",
+              tmsConfigured: true,
+              lastSuccessfulSyncAt: "2026-12-27T10:00:05.000Z",
+              lastAttemptedSyncAt: "2026-12-27T10:00:00.000Z",
+              pagesFetched: 1,
+              recordsFetched: 50,
+              recordsCreated: 50,
+              recordsUpdated: 0,
+              recordsUnchanged: 0,
+              duplicatesSkipped: 0,
+              failedRecords: 0,
+              lastError: null,
+            },
+            result: {
+              tenantKeyId: "default",
+              brandId: "multi-brand",
+              status: "COMPLETE",
+              pagesFetched: 1,
+              paginationCompleted: true,
+              totalFetched: 50,
+              processed: 50,
+              created: 50,
+              updated: 0,
+              unchanged: 0,
+              duplicatesSkipped: 0,
+              invalidCount: 0,
+              failedCount: 0,
+              errors: [],
+            },
+          }),
+        },
+      },
+    });
+
+    const configuredLogin = await request(configuredApp)
+      .post("/api/ops/auth/login")
+      .send({ operatorId: "op_global", accessCode: "global-dev-123" });
+    const configuredToken = configuredLogin.body.data.token as string;
+
+    const syncRes = await request(configuredApp)
+      .post("/api/ops/ndr/sync")
+      .set("Authorization", `Bearer ${configuredToken}`)
+      .send({ status: "open", maxPages: 2, perPage: 25 });
+    expect(syncRes.status).toBe(200);
+    expect(syncRes.body.data.syncStatus.state).toBe("COMPLETED");
+    expect(syncRes.body.data.result.totalFetched).toBe(50);
+
+    // Oversized batch (>10 pages) rejected to keep syncs restartable and timeout-safe
+    const oversizedSync = await request(configuredApp)
+      .post("/api/ops/ndr/sync")
+      .set("Authorization", `Bearer ${configuredToken}`)
+      .send({ status: "open", maxPages: 50, perPage: 50 });
+    expect(oversizedSync.status).toBe(400);
+    expect(oversizedSync.body.error.code).toBe("VALIDATION_ERROR");
+  });
 });

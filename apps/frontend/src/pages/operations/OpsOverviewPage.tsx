@@ -10,12 +10,15 @@ import {
   formatFriendlyLabel,
 } from "../../components/ui";
 import {
+  fetchOpsNdrSyncStatus,
   fetchOpsOverview,
   fetchOpsShipments,
   fetchOpsTakeovers,
   fetchOpsTimeline,
+  triggerOpsNdrSync,
 } from "../../services/opsApi";
 import type {
+  OpsNdrSyncStatus,
   OpsOverviewMetrics,
   OpsShipmentListItem,
   OpsTakeoverListItem,
@@ -28,6 +31,9 @@ export function OpsOverviewPage({ onNavigate }: { onNavigate: (path: string) => 
   const [exceptions, setExceptions] = useState<OpsShipmentListItem[]>([]);
   const [takeovers, setTakeovers] = useState<OpsTakeoverListItem[]>([]);
   const [timeline, setTimeline] = useState<OpsTimelineItem[]>([]);
+  const [syncStatus, setSyncStatus] = useState<OpsNdrSyncStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,7 +42,7 @@ export function OpsOverviewPage({ onNavigate }: { onNavigate: (path: string) => 
     setLoading(true);
     setError(null);
     try {
-      const [overviewRes, shipmentsRes, takeoversRes, timelineRes] = await Promise.all([
+      const [overviewRes, shipmentsRes, takeoversRes, timelineRes, syncRes] = await Promise.all([
         fetchOpsOverview(auth.token, selectedBrandId || undefined),
         fetchOpsShipments(auth.token, {
           brandId: selectedBrandId || undefined,
@@ -55,9 +61,15 @@ export function OpsOverviewPage({ onNavigate }: { onNavigate: (path: string) => 
           page: 1,
           pageSize: 6,
         }),
+        fetchOpsNdrSyncStatus(auth.token).catch(() => null),
       ]);
       setMetrics(overviewRes.metrics);
       setExceptions(shipmentsRes.items ?? []);
+      setTakeovers(takeoversRes.items ?? []);
+      setTimeline(timelineRes.items ?? []);
+      if (syncRes?.syncStatus) {
+        setSyncStatus(syncRes.syncStatus);
+      }
       setTakeovers(takeoversRes.items ?? []);
       setTimeline(timelineRes.items ?? []);
     } catch (err) {
@@ -70,6 +82,54 @@ export function OpsOverviewPage({ onNavigate }: { onNavigate: (path: string) => 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleSync = async (fullBatched: boolean) => {
+    if (!auth) return;
+    setSyncing(true);
+    setSyncMessage(null);
+    try {
+      let nextPage: number | null = 1;
+      let totalFetched = 0;
+      let totalCreated = 0;
+      let totalUpdated = 0;
+      let batchCount = 0;
+      const maxBatches = fullBatched ? 20 : 1;
+
+      while (nextPage !== null && batchCount < maxBatches) {
+        batchCount += 1;
+        const res = await triggerOpsNdrSync(auth.token, {
+          status: "open",
+          startPage: nextPage,
+          maxPages: 4,
+          perPage: 50,
+        });
+        setSyncStatus(res.syncStatus);
+        if (res.result) {
+          totalFetched += res.result.totalFetched;
+          totalCreated += res.result.created;
+          totalUpdated += res.result.updated;
+        }
+        nextPage = res.nextPage ?? null;
+        if (fullBatched && nextPage !== null) {
+          setSyncMessage(
+            `Batch ${batchCount}: synced ${totalFetched} NDRs (${totalCreated} created, ${totalUpdated} updated)...`
+          );
+        }
+      }
+
+      setSyncMessage(
+        `Synced ${totalFetched} NDRs (${totalCreated} created, ${totalUpdated} updated)${
+          nextPage !== null ? " — more pages available." : "."
+        }`
+      );
+      await load();
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : "Failed to sync from TMS.");
+      await load();
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   if (loading && !metrics) {
     return <LoadingState label="Loading operations overview..." />;
@@ -85,6 +145,48 @@ export function OpsOverviewPage({ onNavigate }: { onNavigate: (path: string) => 
 
   return (
     <div className="space-y-6">
+      {/* TMS NDR Sync Status Bar */}
+      {syncStatus && (
+        <section
+          aria-label="TMS NDR sync status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="font-semibold text-slate-900">TMS Sync</span>
+            <StatusBadge status={syncStatus.state} />
+            <span className="text-slate-600">
+              {syncStatus.tmsConfigured
+                ? syncStatus.lastSuccessfulSyncAt
+                  ? `Last synced ${new Date(syncStatus.lastSuccessfulSyncAt).toLocaleString()} · ${syncStatus.recordsFetched} fetched (${syncStatus.recordsCreated} new, ${syncStatus.recordsUpdated} updated)`
+                  : "Connected to hosted TMS · Ready to ingest live NDRs"
+                : "TMS_API_KEY not configured on backend"}
+            </span>
+            {syncStatus.lastError && (
+              <span className="text-rose-700">Error: {syncStatus.lastError}</span>
+            )}
+            {syncMessage && <span className="text-blue-700">{syncMessage}</span>}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!syncStatus.tmsConfigured || syncing || syncStatus.state === "RUNNING"}
+              onClick={() => void handleSync(false)}
+            >
+              {syncing ? "Syncing..." : "Sync TMS (200)"}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!syncStatus.tmsConfigured || syncing || syncStatus.state === "RUNNING"}
+              onClick={() => void handleSync(true)}
+            >
+              Full Sync
+            </Button>
+          </div>
+        </section>
+      )}
+
       {/* Metric Summary */}
       <section aria-label="Key operational metrics" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <MetricTile

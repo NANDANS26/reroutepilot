@@ -8,6 +8,7 @@ import type {
   OpsEvalRunDetail,
   OpsEvalRunSummary,
   OpsIntelligenceOverview,
+  OpsNdrSyncStatus,
   OpsOperatorSession,
   OpsOverviewMetrics,
   OpsResearchOverview,
@@ -386,6 +387,43 @@ export function runOpsEndToEndSimulation(
   params: { nScenarios?: number; seed?: number } = {}
 ): Promise<{ simulation: OpsEndToEndSimulationResult }> {
   return apiRequest("/api/ops/intelligence/simulation/run", {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(params),
+  });
+}
+
+export function fetchOpsNdrSyncStatus(
+  token: string
+): Promise<{ syncStatus: OpsNdrSyncStatus }> {
+  return apiRequest<{ syncStatus: OpsNdrSyncStatus }>("/api/ops/ndr/sync/status", {
+    headers: authHeaders(token),
+  });
+}
+
+export function triggerOpsNdrSync(
+  token: string,
+  params: {
+    status?: "open" | "closed";
+    startPage?: number;
+    maxPages?: number;
+    perPage?: number;
+  } = {}
+): Promise<{
+  syncStatus: OpsNdrSyncStatus;
+  nextPage?: number | null;
+  result?: {
+    totalFetched: number;
+    created: number;
+    updated: number;
+    unchanged: number;
+    duplicatesSkipped: number;
+    failedCount: number;
+    pagesFetched: number;
+    paginationCompleted: boolean;
+  };
+}> {
+  return apiRequest("/api/ops/ndr/sync", {
     method: "POST",
     headers: authHeaders(token),
     body: JSON.stringify(params),

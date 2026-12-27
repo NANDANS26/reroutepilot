@@ -88,6 +88,26 @@ class InMemoryNdrSyncRepository implements NdrSyncRepository {
     return this.brands.get(brandId) ?? null;
   }
 
+  async ensureBrandByCode(brandCode: string): Promise<BrandSummary> {
+    const normalized =
+      brandCode
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, "_") || "DEFAULT";
+    for (const brand of this.brands.values()) {
+      if (brand.code.toUpperCase() === normalized) {
+        return brand;
+      }
+    }
+    const created: BrandSummary = {
+      id: `brand-${normalized.toLowerCase()}`,
+      code: normalized,
+      isActive: true,
+    };
+    this.brands.set(created.id, created);
+    return created;
+  }
+
   async persistNormalizedNdr(params: {
     tenantKeyId: string;
     brandId: string;
@@ -641,5 +661,80 @@ describe("NdrSyncService End-to-End (with mocked TMS & in-memory repository)", (
     expect(page2Partial.status).toBe("PARTIAL");
     expect(page2Partial.created).toBe(1);
     expect(page2Partial.errors.some((e) => e.stage === "retrieval")).toBe(true);
+  });
+
+  it("syncAllBrandsFromTms ingests multi-brand paginated NDRs, retries transient failures, and is idempotent", async () => {
+    const repo = new InMemoryNdrSyncRepository();
+    const fetchMulti = vi
+      .fn<typeof fetch>()
+      // Page 1 transient 500 -> retried by TmsClient
+      .mockResolvedValueOnce(jsonResponse({ error: { message: "Temporary glitch" } }, 500))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: [
+            makeRawNdr({ ndr_id: "NDR-M1", awb: "AWB-M1", brand: "Wakefit" }),
+            makeRawNdr({ ndr_id: "NDR-M2", awb: "AWB-M2", brand: "boAt" }),
+          ],
+          page: 1,
+          per_page: 2,
+          total: 3,
+          next_page: 2,
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: [
+            makeRawNdr({ ndr_id: "NDR-M3", awb: "AWB-M3", brand: "Wakefit" }),
+          ],
+          page: 2,
+          per_page: 2,
+          total: 3,
+          next_page: null,
+        })
+      );
+
+    const service = new NdrSyncService(makeTmsClient(fetchMulti), repo);
+    const first = await service.syncAllBrandsFromTms({
+      tenantKeyId: "default",
+      credentials: { tenantKeyId: "default", apiKey: "test-key" },
+      phoneHashSecret: TEST_SECRET,
+      statusFilter: "open",
+      perPage: 2,
+    });
+
+    expect(first.status).toBe("COMPLETE");
+    expect(service.getSyncStatus(true).pagesFetched).toBe(2);
+    expect(first.totalFetched).toBe(3);
+    expect(first.created).toBe(3);
+    expect(repo.brands.size).toBe(2);
+    expect(repo.shipments.size).toBe(3);
+    expect(service.getSyncStatus(true).state).toBe("COMPLETED");
+    expect(service.getSyncStatus(true).recordsFetched).toBe(3);
+
+    // Repeated sync with same records is idempotent (no duplicate shipments or NDRs)
+    const fetchRepeat = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      jsonResponse({
+        data: [
+          makeRawNdr({ ndr_id: "NDR-M1", awb: "AWB-M1", brand: "Wakefit" }),
+          makeRawNdr({ ndr_id: "NDR-M2", awb: "AWB-M2", brand: "boAt" }),
+        ],
+        page: 1,
+        per_page: 2,
+        total: 2,
+        next_page: null,
+      })
+    );
+    const secondService = new NdrSyncService(makeTmsClient(fetchRepeat), repo);
+    const second = await secondService.syncAllBrandsFromTms({
+      tenantKeyId: "default",
+      credentials: { tenantKeyId: "default", apiKey: "test-key" },
+      phoneHashSecret: TEST_SECRET,
+    });
+    expect(second.status).toBe("COMPLETE");
+    expect(second.created).toBe(0);
+    expect(second.unchanged).toBe(2);
+    expect(second.duplicatesSkipped).toBe(2);
+    expect(repo.shipments.size).toBe(3);
+    expect(repo.ndrEvents.size).toBe(3);
   });
 });

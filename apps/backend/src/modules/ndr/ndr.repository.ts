@@ -27,6 +27,7 @@ export interface PersistNdrRecordResult {
 
 export interface NdrSyncRepository {
   findBrandById(brandId: string): Promise<BrandSummary | null>;
+  ensureBrandByCode?(brandCode: string): Promise<BrandSummary>;
   persistNormalizedNdr(params: {
     tenantKeyId: string;
     brandId: string;
@@ -60,6 +61,22 @@ export class PrismaNdrSyncRepository implements NdrSyncRepository {
   async findBrandById(brandId: string): Promise<BrandSummary | null> {
     return this.prisma.brand.findUnique({
       where: { id: brandId },
+      select: { id: true, code: true, isActive: true },
+    });
+  }
+
+  async ensureBrandByCode(rawBrandCode: string): Promise<BrandSummary> {
+    const normalizedName = rawBrandCode.trim() || "Default Brand";
+    const code =
+      normalizedName
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, "_")
+        .replace(/^_+|_+$/g, "") || "DEFAULT";
+
+    return this.prisma.brand.upsert({
+      where: { code },
+      update: {},
+      create: { code, name: normalizedName },
       select: { id: true, code: true, isActive: true },
     });
   }
