@@ -1,3 +1,6 @@
+# Free-tier-only Render Blueprint:
+# - Deploys only `reroutepilot-api` (`plan: free`, external Neon PostgreSQL via `DATABASE_URL`).
+# - `reroutepilot-worker` is intentionally omitted because Render background workers require a paid plan.
 services:
   - type: web
     name: reroutepilot-api
@@ -14,6 +17,8 @@ services:
         value: info
       - key: DEMO_MODE_ENABLED
         value: "false"
+      - key: EVAL_ENDPOINTS_ENABLED
+        value: "true"
       - key: WORKER_ENABLED
         value: "false"
       - key: GEMINI_MODEL
@@ -27,42 +32,16 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: PHONE_HASH_SECRET
-        sync: false
+        generateValue: true
       - key: CHAT_TOKEN_SECRET
-        sync: false
+        generateValue: true
       - key: INTERNAL_API_TOKEN
+        generateValue: true
+      - key: OPS_AUTH_SECRET
+        generateValue: true
+      - key: OPS_ACCESS_CODE
         sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: TMS_API_KEY
-        sync: false
-
-  # Note: Render background workers require a paid plan; free-tier deployments do not include always-on workers.
-  - type: worker
-    name: reroutepilot-worker
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    dockerCommand: node apps/backend/dist/worker.js
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: LOG_LEVEL
-        value: info
-      - key: DEMO_MODE_ENABLED
-        value: "false"
-      - key: WORKER_POLL_INTERVAL_MS
-        value: "5000"
-      - key: WORKER_CONCURRENCY
-        value: "2"
-      - key: JOB_LEASE_DURATION_MS
-        value: "30000"
-      - key: DATABASE_URL
-        sync: false
-      - key: PHONE_HASH_SECRET
-        sync: false
-      - key: CHAT_TOKEN_SECRET
-        sync: false
-      - key: INTERNAL_API_TOKEN
-        sync: false
-      - key: FRONTEND_URL
         sync: false
